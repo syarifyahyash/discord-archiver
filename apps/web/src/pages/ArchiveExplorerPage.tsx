@@ -175,6 +175,7 @@ export function ArchiveExplorerPage() {
   const [authorId, setAuthorId] = useState('');
   const [afterDate, setAfterDate] = useState('');
   const [beforeDate, setBeforeDate] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [exportScope, setExportScope] = useState<'archive' | 'channel'>('archive');
 
   useEffect(() => {
@@ -193,6 +194,7 @@ export function ArchiveExplorerPage() {
     setAuthorId('');
     setAfterDate('');
     setBeforeDate('');
+    setSortOrder('desc');
     setExportScope('archive');
     void loadArchivePage(archiveId, 0, 50, undefined, 'desc', { resetDetail: true, filters: {} });
   }
@@ -205,7 +207,7 @@ export function ArchiveExplorerPage() {
     setAfterDate('');
     setBeforeDate('');
     setExportScope(channelId ? 'channel' : 'archive');
-    void loadArchivePage(selectedArchiveId, 0, 50, channelId ?? undefined, 'desc', {
+    void loadArchivePage(selectedArchiveId, 0, 50, channelId ?? undefined, sortOrder, {
       resetDetail: true,
       filters: {},
     });
@@ -213,7 +215,7 @@ export function ArchiveExplorerPage() {
 
   function applyFilters() {
     if (!selectedArchiveId || !selectedChannelId) return;
-    void loadArchivePage(selectedArchiveId, 0, 50, selectedChannelId, 'desc', {
+    void loadArchivePage(selectedArchiveId, 0, 50, selectedChannelId, sortOrder, {
       resetDetail: true,
       filters: {
         search: searchQuery.trim() || undefined,
@@ -231,10 +233,22 @@ export function ArchiveExplorerPage() {
     setAfterDate('');
     setBeforeDate('');
     setExportScope('archive');
-    void loadArchivePage(selectedArchiveId, 0, 50, selectedChannelId, 'desc', {
+    void loadArchivePage(selectedArchiveId, 0, 50, selectedChannelId, sortOrder, {
       resetDetail: true,
       filters: {},
     });
+  }
+
+  function changeSortOrder(nextOrder: 'asc' | 'desc') {
+    if (!selectedArchiveId || nextOrder === sortOrder) return;
+    setSortOrder(nextOrder);
+    void loadArchivePage(
+      selectedArchiveId,
+      0,
+      archivePage?.limit ?? 50,
+      selectedChannelId ?? undefined,
+      nextOrder
+    );
   }
 
   function loadPage(offset: number) {
@@ -244,7 +258,7 @@ export function ArchiveExplorerPage() {
       offset,
       archivePage?.limit ?? 50,
       selectedChannelId ?? undefined,
-      'asc'
+      sortOrder
     );
   }
 
@@ -316,6 +330,7 @@ export function ArchiveExplorerPage() {
             setAuthorId('');
             setAfterDate('');
             setBeforeDate('');
+            setSortOrder('desc');
             setExportScope('archive');
           }}
         >
@@ -369,9 +384,22 @@ export function ArchiveExplorerPage() {
             <CardHeader>
               <CardTitle>{selectedChannel ? `#${selectedChannel.channelName}` : 'All channels'}</CardTitle>
               <CardDescription>
-                {archivePage.totalCount} message{archivePage.totalCount === 1 ? '' : 's'} · newest first
+                {archivePage.totalCount} message{archivePage.totalCount === 1 ? '' : 's'} ·{' '}
+                {sortOrder === 'desc' ? 'newest first' : 'oldest first'}
               </CardDescription>
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label className="text-xs text-slate-400">
+                  <span className="sr-only">Sort order</span>
+                  <select
+                    aria-label="Sort order"
+                    value={sortOrder}
+                    onChange={(event) => changeSortOrder(event.target.value as 'asc' | 'desc')}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
+                  >
+                    <option value="desc">Newest first</option>
+                    <option value="asc">Oldest first</option>
+                  </select>
+                </label>
                 <label className="text-xs text-slate-400">
                   <span className="sr-only">Export scope</span>
                   <select
@@ -395,7 +423,8 @@ export function ArchiveExplorerPage() {
                     onClick={() =>
                       void exportArchive(
                         format,
-                        exportScope === 'channel' ? selectedChannelId ?? undefined : undefined
+                        exportScope === 'channel' ? selectedChannelId ?? undefined : undefined,
+                        sortOrder
                       )
                     }
                   >

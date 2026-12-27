@@ -96,6 +96,12 @@ function parseDateQuery(value: unknown, label: 'after' | 'before'): number | und
   return date.getTime();
 }
 
+function parseOrderQuery(value: unknown): 'asc' | 'desc' {
+  if (value === undefined) return 'desc';
+  if (value === 'asc' || value === 'desc') return value;
+  throw new AppError(400, 'INVALID_FILTER', 'Invalid order.');
+}
+
 function assertArchiveOwnedBySession(
   archiveStore: ArchiveStore,
   archiveId: string,
@@ -195,14 +201,7 @@ export function createArchiveController(
         const authorId = parseSnowflakeQuery(req.query.authorId, 'authorId');
         const afterMs = parseDateQuery(req.query.after, 'after');
         const beforeMs = parseDateQuery(req.query.before, 'before');
-        const order =
-          req.query.order === undefined
-            ? 'desc'
-            : req.query.order === 'asc' || req.query.order === 'desc'
-              ? req.query.order
-              : (() => {
-                  throw new AppError(400, 'INVALID_FILTER', 'Invalid order.');
-                })();
+        const order = parseOrderQuery(req.query.order);
 
         if ((search || authorId || afterMs !== undefined || beforeMs !== undefined) && !channelId) {
           throw new AppError(400, 'INVALID_FILTER', 'A channelId is required when filters are used.');
@@ -243,13 +242,14 @@ export function createArchiveController(
         );
         const format = assertExportFormat(req.params.format);
         const channelId = parseSnowflakeQuery(req.query.channelId, 'channelId');
+        const order = parseOrderQuery(req.query.order);
         if (
           channelId !== undefined &&
           !archiveStore.getSummary(archiveId).channels.some((channel) => channel.channelId === channelId)
         ) {
           throw new AppError(404, 'CHANNEL_NOT_FOUND', 'Channel does not exist in this archive.');
         }
-        await exportService.writeExport(format, archiveId, channelId, req, res);
+        await exportService.writeExport(format, archiveId, channelId, req, res, order);
       } catch (err) {
         if (isClientDisconnectedError(err) || req.aborted || req.destroyed || res.destroyed) return;
         if (res.headersSent) {

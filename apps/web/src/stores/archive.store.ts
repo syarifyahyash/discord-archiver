@@ -58,7 +58,11 @@ interface ArchiveState {
     options?: { resetDetail?: boolean; filters?: ArchiveFilters }
   ) => Promise<void>;
   clearArchiveDetail: () => void;
-  exportArchive: (format: ArchiveExportFormat, channelId?: string) => Promise<void>;
+  exportArchive: (
+    format: ArchiveExportFormat,
+    channelId?: string,
+    order?: 'asc' | 'desc'
+  ) => Promise<void>;
   removeArchive: (archiveId: string) => Promise<void>;
   reset: () => void;
 }
@@ -169,7 +173,7 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     offset = 0,
     limit = 25,
     channelId,
-    order = 'asc',
+    order = 'desc',
     options
   ) => {
     const requestId = ++archivePageRequestSequence;
@@ -215,12 +219,16 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     });
   },
 
-  exportArchive: async (format: ArchiveExportFormat, channelId?: string) => {
+  exportArchive: async (
+    format: ArchiveExportFormat,
+    channelId?: string,
+    order: 'asc' | 'desc' = 'desc'
+  ) => {
     const archiveId = get().archiveSummary?.archiveId;
     if (!archiveId || get().exportingFormat) return;
     set({ exportingFormat: format, exportError: null });
     try {
-      await downloadArchiveExport(archiveId, format, channelId);
+      await downloadArchiveExport(archiveId, format, channelId, order);
       set({ exportingFormat: null });
     } catch (err) {
       set({

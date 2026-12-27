@@ -54,9 +54,69 @@ function messageChannelName(summary: ArchiveSummary, message: NormalizedMessage)
     message.channelId;
 }
 
-function formatTimestamp(timestamp: string): string {
+const INDONESIAN_DATE_FORMATTER = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta',
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const AUTHOR_COLOR_COUNT = 12;
+const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|bmp)$/i;
+const IMAGE_CONTENT_TYPE_PATTERN = /^image\/(?:png|jpe?g|gif|webp|avif|bmp)$/i;
+
+function formatIndonesianTimestamp(timestamp: string | null | undefined): string {
+  if (!timestamp) return 'Tanggal tidak tersedia';
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? timestamp : date.toISOString();
+  if (Number.isNaN(date.getTime())) return 'Tanggal tidak valid';
+  return `${INDONESIAN_DATE_FORMATTER.format(date)} WIB`;
+}
+
+function authorColorIndex(authorId: string): number {
+  // FNV-1a keeps author colors stable across exports and runtimes.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < authorId.length; index += 1) {
+    hash ^= authorId.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0) % AUTHOR_COLOR_COUNT;
+}
+
+function authorColorClass(authorId: string): string {
+  return `author-color-${authorColorIndex(authorId)}`;
+}
+
+function isImageUrl(value: string): boolean {
+  try {
+    return IMAGE_EXTENSION_PATTERN.test(new URL(value).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isImageAttachment(attachment: NormalizedMessage['attachments'][number]): boolean {
+  const contentType = attachment.contentType?.split(';')[0]?.trim();
+  if (contentType && IMAGE_CONTENT_TYPE_PATTERN.test(contentType)) return true;
+  if (isImageUrl(attachment.url)) return true;
+  return IMAGE_EXTENSION_PATTERN.test(attachment.filename);
+}
+
+function imageUrlKey(url: string): string {
+  try {
+    return new URL(url).href;
+  } catch {
+    return url;
+  }
+}
+
+function renderImagePreview(url: string, alt: string): string {
+  const safeUrlValue = escapeHtml(url);
+  const safeAlt = escapeHtml(alt);
+  return `<figure class="image-preview"><a href="${safeUrlValue}" target="_blank" rel="noopener noreferrer"><img src="${safeUrlValue}" alt="${safeAlt}" loading="lazy" referrerpolicy="no-referrer"></a><figcaption><a href="${safeUrlValue}" target="_blank" rel="noopener noreferrer">${safeUrlValue}</a></figcaption></figure>`;
 }
 
 function safeFilenameBase(guildName: string, archiveId: string): string {
@@ -153,10 +213,11 @@ export class ArchiveExportService {
     archiveId: string,
     channelId: string | undefined,
     req: Request,
-    res: Response
+    res: Response,
+    order: 'asc' | 'desc' = 'desc'
   ): Promise<void> {
     const summary = filteredSummary(this.archiveStore.getSummary(archiveId), channelId);
-    const messages = this.archiveStore.iterateMessagesForExport(archiveId, channelId);
+    const messages = this.archiveStore.iterateMessagesForExport(archiveId, channelId, order);
     const filename = safeFilename(summary.guildName, archiveId, format);
 
     res.status(200);
@@ -233,10 +294,51 @@ export class ArchiveExportService {
     req: Request,
     res: Response
   ): Promise<void> {
+    const exportedAt = escapeHtml(formatIndonesianTimestamp(summary.updatedAt));
+    const channels = summary.channels
+      .map(
+        (channel) =>
+          `<span class="channel-chip">#${escapeHtml(channel.channelName)} <span class="channel-count">${channel.messageCount}</span></span>`
+      )
+      .join('');
+    const channelLabel = summary.channels.length === 1 ? 'Channel' : 'Channels';
+    const channelMetadata = channels || '<span class="empty">No channel metadata</span>';
+    const styles = [
+      ':root{color-scheme:dark light}',
+      'body{margin:0;background:#0f172a;color:#e2e8f0;font:14px system-ui,sans-serif}',
+      '.container{max-width:960px;margin:auto;padding:24px}',
+      '.export-header{margin-bottom:20px}',
+      '.export-header h1{margin:0 0 12px}',
+      '.export-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 16px;margin:0}',
+      '.export-meta div{min-width:0}',
+      '.export-meta dt{color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.04em}',
+      '.export-meta dd{margin:2px 0 0;overflow-wrap:anywhere}',
+      '.channels{display:flex;flex-wrap:wrap;gap:6px}',
+      '.channel-chip{border:1px solid #334155;border-radius:999px;padding:2px 8px;font-size:12px}',
+      '.channel-count{color:#94a3b8}',
+      '.message{margin:12px 0;padding:14px;border:1px solid #334155;border-radius:10px;background:#111827}',
+      '.meta{display:flex;justify-content:space-between;gap:16px;color:#94a3b8;font-size:12px}',
+      '.author{font-weight:600}',
+      '.author-color-0{color:#93c5fd}.author-color-1{color:#fca5a5}.author-color-2{color:#86efac}.author-color-3{color:#fcd34d}.author-color-4{color:#c4b5fd}.author-color-5{color:#f9a8d4}.author-color-6{color:#67e8f9}.author-color-7{color:#fdba74}.author-color-8{color:#a3e635}.author-color-9{color:#d8b4fe}.author-color-10{color:#5eead4}.author-color-11{color:#fda4af}',
+      '.author span{color:#94a3b8;font-weight:400}',
+      '.content{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px}',
+      '.reply,.embed{border-left:3px solid #38bdf8;padding-left:10px;margin-top:10px;color:#bae6fd}',
+      '.embed{border-color:#f59e0b;color:#fde68a}',
+      '.attachments,.reactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}',
+      '.chip{border:1px solid #475569;border-radius:6px;padding:4px 8px;color:#bae6fd}',
+      '.images{display:grid;gap:10px;margin-top:10px}',
+      '.image-preview{margin:0;padding:8px;border:1px solid #334155;border-radius:8px;background:#0f172a}',
+      '.image-preview img{display:block;max-width:100%;height:auto;border-radius:4px}',
+      '.image-preview figcaption{margin-top:6px;font-size:12px;overflow-wrap:anywhere}',
+      'a{color:#7dd3fc}',
+      '.empty{color:#94a3b8}',
+      '@media (prefers-color-scheme: light){body{background:#f8fafc;color:#0f172a}.message,.image-preview{background:#fff;border-color:#cbd5e1}.export-meta dt,.meta,.author span,.channel-count,.empty{color:#475569}.channel-chip,.chip{border-color:#cbd5e1}.chip,.reply{color:#0369a1}.embed{color:#92400e}.author-color-0{color:#1d4ed8}.author-color-1{color:#b91c1c}.author-color-2{color:#15803d}.author-color-3{color:#a16207}.author-color-4{color:#6d28d9}.author-color-5{color:#be185d}.author-color-6{color:#0e7490}.author-color-7{color:#c2410c}.author-color-8{color:#4d7c0f}.author-color-9{color:#7e22ce}.author-color-10{color:#0f766e}.author-color-11{color:#be123c}a{color:#0369a1}}',
+    ].join('');
+
     await writeChunk(
       req,
       res,
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(summary.guildName)} archive</title><style>body{margin:0;background:#0f172a;color:#e2e8f0;font:14px system-ui,sans-serif}.container{max-width:960px;margin:auto;padding:24px}.message{margin:12px 0;padding:14px;border:1px solid #334155;border-radius:10px;background:#111827}.meta{display:flex;justify-content:space-between;gap:16px;color:#94a3b8;font-size:12px}.author{color:#f8fafc;font-weight:600}.content{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:10px}.reply,.embed{border-left:3px solid #38bdf8;padding-left:10px;margin-top:10px;color:#bae6fd}.embed{border-color:#f59e0b;color:#fde68a}.attachments,.reactions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.chip{border:1px solid #475569;border-radius:6px;padding:4px 8px;color:#bae6fd}.empty{color:#94a3b8}</style></head><body><main class="container"><h1>${escapeHtml(summary.guildName)}</h1><p>${summary.messageCount} message(s) · exported ${escapeHtml(summary.updatedAt)}</p>`
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(summary.guildName)} archive</title><style>${styles}</style></head><body><main class="container"><header class="export-header"><h1>${escapeHtml(summary.guildName)}</h1><dl class="export-meta"><div><dt>Server</dt><dd>${escapeHtml(summary.guildName)}</dd></div><div><dt>${channelLabel}</dt><dd class="channels">${channelMetadata}</dd></div><div><dt>Messages</dt><dd>${summary.messageCount}</dd></div><div><dt>Exported</dt><dd><time datetime="${escapeHtml(summary.updatedAt)}">${exportedAt}</time></dd></div></dl></header>`
     );
 
     let count = 0;
@@ -244,31 +346,57 @@ export class ArchiveExportService {
       count += 1;
       const author = escapeHtml(message.author.displayName ?? message.author.username);
       const username = escapeHtml(message.author.username);
+      const authorClass = authorColorClass(message.author.id);
       const content = escapeHtml(message.content || '(empty text content)');
+      const timestamp = typeof message.timestamp === 'string' ? message.timestamp : '';
       const reply = message.reference?.messageId
         ? `<div class="reply">Reply to message ${escapeHtml(message.reference.messageId)}</div>`
         : '';
+
+      const previews: Array<{ url: string; alt: string }> = [];
+      const seenImageUrls = new Set<string>();
+      const addPreview = (url: string, alt: string) => {
+        const key = imageUrlKey(url);
+        if (seenImageUrls.has(key)) return false;
+        seenImageUrls.add(key);
+        previews.push({ url, alt });
+        return true;
+      };
+
+      const attachmentChips: string[] = [];
+      for (const attachment of message.attachments) {
+        const url = safeUrl(attachment.url);
+        if (url && isImageAttachment(attachment)) {
+          addPreview(url, attachment.filename || 'Image attachment');
+        } else if (url) {
+          attachmentChips.push(
+            `<a class="chip" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(attachment.filename)}</a>`
+          );
+        } else {
+          attachmentChips.push(`<span class="chip">${escapeHtml(attachment.filename)}</span>`);
+        }
+      }
+
       const embeds = message.embeds
         .map((embed) => {
           const url = safeUrl(embed.url);
-          return `<div class="embed">${embed.title ? `<strong>${escapeHtml(embed.title)}</strong>` : ''}${embed.description ? `<div>${escapeHtml(embed.description)}</div>` : ''}${url ? `<div><a href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(url)}</a></div>` : ''}</div>`;
+          const embedIsImage = Boolean(url && isImageUrl(url));
+          if (url && embedIsImage) {
+            addPreview(url, embed.title || 'Embed image');
+          }
+          return `<div class="embed">${embed.title ? `<strong>${escapeHtml(embed.title)}</strong>` : ''}${embed.description ? `<div>${escapeHtml(embed.description)}</div>` : ''}${url && !embedIsImage ? `<div><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a></div>` : ''}</div>`;
         })
         .join('');
-      const attachments = message.attachments
-        .map((attachment) => {
-          const url = safeUrl(attachment.url);
-          return url
-            ? `<a class="chip" href="${escapeHtml(url)}" rel="noreferrer">${escapeHtml(attachment.filename)}</a>`
-            : `<span class="chip">${escapeHtml(attachment.filename)}</span>`;
-        })
-        .join('');
+
+      const attachments = attachmentChips.join('');
+      const images = previews.map((preview) => renderImagePreview(preview.url, preview.alt)).join('');
       const reactions = message.reactions
         .map((reaction) => `<span class="chip">${escapeHtml(reaction.emoji)} ${reaction.count}</span>`)
         .join('');
       await writeChunk(
         req,
         res,
-        `<article class="message"><div class="meta"><span class="author">${author} <span>@${username}</span></span><time datetime="${escapeHtml(message.timestamp)}">${escapeHtml(formatTimestamp(message.timestamp))}</time></div>${reply}<div class="content">${content}</div>${embeds ? `<div>${embeds}</div>` : ''}${attachments ? `<div class="attachments">${attachments}</div>` : ''}${reactions ? `<div class="reactions">${reactions}</div>` : ''}</article>`
+        `<article class="message"><div class="meta"><span class="author ${authorClass}">${author} <span>@${username}</span></span><time datetime="${escapeHtml(timestamp)}">${escapeHtml(formatIndonesianTimestamp(timestamp))}</time></div>${reply}<div class="content">${content}</div>${embeds ? `<div>${embeds}</div>` : ''}${images ? `<div class="images">${images}</div>` : ''}${attachments ? `<div class="attachments">${attachments}</div>` : ''}${reactions ? `<div class="reactions">${reactions}</div>` : ''}</article>`
       );
     }
     if (count === 0) await writeChunk(req, res, '<p class="empty">No messages in this export.</p>');

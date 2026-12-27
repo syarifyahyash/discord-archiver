@@ -661,6 +661,69 @@ describe('ArchiveStore', () => {
     expect(page.messages).toHaveLength(1);
     expect(page.messages[0]?.id).toBe('100000000000000002');
   });
+
+  it('sorts pages consistently in ascending and descending order without duplicates or omissions', () => {
+    const store = new ArchiveStore();
+    const archiveId = store.createArchive(GUILD_A, 'Guild Alpha', TEST_SESSION_ID);
+    store.registerChannel(archiveId, CH_TEXT, 'general');
+    store.addMessages(archiveId, [
+      makeNormalizedMessage('100000000000000005', CH_TEXT, '1', '2026-01-03T00:00:00.000Z', 'third'),
+      makeNormalizedMessage('100000000000000001', CH_TEXT, '1', '2026-01-01T00:00:00.000Z', 'first'),
+      makeNormalizedMessage('100000000000000004', CH_TEXT, '1', '2026-01-02T00:00:00.000Z', 'second-b'),
+      makeNormalizedMessage('100000000000000003', CH_TEXT, '1', '2026-01-02T00:00:00.000Z', 'second-a'),
+      makeNormalizedMessage('100000000000000002', CH_TEXT, '1', '2026-01-01T00:00:00.000Z', 'first-b'),
+    ]);
+
+    const collectPages = (order: 'asc' | 'desc') => {
+      const ids: string[] = [];
+      let offset = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const page = store.getMessagesPage(archiveId, { order, offset, limit: 2 });
+        ids.push(...page.messages.map((item) => item.id));
+        offset += page.messages.length;
+        hasMore = page.hasMore;
+      }
+      return ids;
+    };
+
+    const ascending = collectPages('asc');
+    const descending = collectPages('desc');
+    expect(ascending).toEqual([
+      '100000000000000001',
+      '100000000000000002',
+      '100000000000000003',
+      '100000000000000004',
+      '100000000000000005',
+    ]);
+    expect(descending).toEqual([
+      '100000000000000005',
+      '100000000000000004',
+      '100000000000000003',
+      '100000000000000002',
+      '100000000000000001',
+    ]);
+    expect(new Set(ascending).size).toBe(5);
+    expect(new Set(descending).size).toBe(5);
+
+    const filteredAsc = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      search: 'second',
+      order: 'asc',
+      offset: 0,
+      limit: 1,
+    });
+    const filteredDesc = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      search: 'second',
+      order: 'desc',
+      offset: 0,
+      limit: 2,
+    });
+    expect(filteredAsc.messages.map((item) => item.content)).toEqual(['second-a']);
+    expect(filteredAsc.hasMore).toBe(true);
+    expect(filteredDesc.messages.map((item) => item.content)).toEqual(['second-b', 'second-a']);
+  });
 });
 
 describe('Phase 3 API Security — channels & archive endpoints', () => {

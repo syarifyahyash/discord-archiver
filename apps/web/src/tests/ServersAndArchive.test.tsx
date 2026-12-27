@@ -520,6 +520,7 @@ describe('ServersPage & ArchivePage Phase 3 flows', () => {
     const archiveId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const channelId = '333333333333333333';
     const requests: string[] = [];
+    const NativeURL = globalThis.URL;
     vi.stubGlobal('URL', {
       createObjectURL: vi.fn(() => 'blob:archive'),
       revokeObjectURL: vi.fn(),
@@ -576,24 +577,247 @@ describe('ServersPage & ArchivePage Phase 3 flows', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: /#general/i })).toBeInTheDocument());
 
       fireEvent.click(screen.getByRole('button', { name: /Export JSON/i }));
-      await waitFor(() => expect(requests.some((url) => url.endsWith('/export/json'))).toBe(true));
+      await waitFor(() =>
+        expect(
+          requests.some((url) => {
+            if (!url.includes('/export/json?')) return false;
+            const parsed = new NativeURL(url, 'http://localhost');
+            return (
+              parsed.searchParams.get('order') === 'desc' &&
+              !parsed.searchParams.has('channelId')
+            );
+          })
+        ).toBe(true)
+      );
 
       fireEvent.click(screen.getByRole('button', { name: /#general/i }));
       await waitFor(() => expect(screen.getByRole('combobox', { name: 'Export scope' })).toBeInTheDocument());
       fireEvent.change(screen.getByRole('combobox', { name: 'Export scope' }), {
         target: { value: 'channel' },
       });
+      fireEvent.change(screen.getByRole('combobox', { name: 'Sort order' }), {
+        target: { value: 'asc' },
+      });
       fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
       await waitFor(() =>
         expect(
-          requests.some(
-            (url) => url.includes('/export/csv') && url.includes(`channelId=${channelId}`)
-          )
+          requests.some((url) => {
+            if (!url.includes('/export/csv?')) return false;
+            const parsed = new NativeURL(url, 'http://localhost');
+            return (
+              parsed.searchParams.get('order') === 'asc' &&
+              parsed.searchParams.get('channelId') === channelId
+            );
+          })
+        ).toBe(true)
+      );
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Export HTML/i })).toBeEnabled()
+      );
+      fireEvent.change(screen.getByRole('combobox', { name: 'Export scope' }), {
+        target: { value: 'archive' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Export HTML/i }));
+      await waitFor(() =>
+        expect(
+          requests.some((url) => {
+            if (!url.includes('/export/html?')) return false;
+            const parsed = new NativeURL(url, 'http://localhost');
+            return (
+              parsed.searchParams.get('order') === 'asc' &&
+              !parsed.searchParams.has('channelId')
+            );
+          })
         ).toBe(true)
       );
     } finally {
       clickSpy.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('sorts archive messages and preserves the selected order across pagination and filters', async () => {
+    const archiveId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const channelId = '333333333333333333';
+    const requests: string[] = [];
+    const summary = {
+      archiveId,
+      guildId: '111111111111111111',
+      guildName: 'Guild Sort',
+      createdAt: '2026-12-27T04:00:00.000Z',
+      updatedAt: '2026-12-27T04:00:01.000Z',
+      messageCount: 5,
+      channelCount: 1,
+      channels: [{ channelId, channelName: 'general', messageCount: 5 }],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-sort', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      if (url.endsWith('/api/archive')) {
+        return jsonResponse({ success: true, data: [summary] });
+      }
+      if (url.includes(`/api/archive/${archiveId}`)) {
+        const parsed = new URL(url, 'http://localhost');
+        const order = parsed.searchParams.get('order') ?? 'desc';
+        const offset = Number(parsed.searchParams.get('offset') ?? '0');
+        const search = parsed.searchParams.get('search');
+        const total = search ? 4 : 5;
+        const limit = 2;
+        const count = Math.max(0, Math.min(limit, total - offset));
+        const messages = Array.from({ length: count }, (_, index) => ({
+          id: `${archiveId}-${order}-${offset + index}`,
+          channelId,
+          guildId: '111111111111111111',
+          threadId: null,
+          parentChannelId: null,
+          author: { id: '555', username: 'alice', displayName: 'Alice', isBot: false },
+          content: `${search ?? 'message'}-${order}-${offset + index}`,
+          timestamp: `2026-12-27T04:0${offset + index}:00.000Z`,
+          editedTimestamp: null,
+          type: 0,
+          reference: null,
+          attachments: [],
+          embeds: [],
+          reactions: [],
+        }));
+        return jsonResponse({
+          success: true,
+          data: {
+            summary,
+            page: {
+              archiveId,
+              guildId: '111111111111111111',
+              guildName: 'Guild Sort',
+              totalCount: total,
+              offset,
+              limit,
+              hasMore: offset + messages.length < total,
+              messages,
+            },
+          },
+        });
+      }
+      return jsonResponse({ success: false, error: { code: 'NOT_FOUND', message: '404' } }, 404);
+    });
+
+    render(<ArchiveExplorerPage />);
+    await waitFor(() => expect(screen.getByText('Guild Sort')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Guild Sort'));
+    await waitFor(() => expect(screen.getByText('message-desc-0')).toBeInTheDocument());
+    expect(requests[requests.length - 1]).toContain('order=desc');
+    expect(requests[requests.length - 1]).toContain('offset=0');
+    expect(screen.getByRole('combobox', { name: 'Sort order' })).toHaveValue('desc');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort order' }), {
+      target: { value: 'asc' },
+    });
+    await waitFor(() => expect(screen.getByText('message-asc-0')).toBeInTheDocument());
+    expect(requests[requests.length - 1]).toContain('order=asc');
+    expect(requests[requests.length - 1]).toContain('offset=0');
+
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    await waitFor(() => expect(screen.getByText('message-asc-2')).toBeInTheDocument());
+    expect(requests[requests.length - 1]).toContain('order=asc');
+    expect(requests[requests.length - 1]).toContain('offset=2');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort order' }), {
+      target: { value: 'desc' },
+    });
+    await waitFor(() => expect(screen.getByText('message-desc-0')).toBeInTheDocument());
+    expect(requests[requests.length - 1]).toContain('order=desc');
+    expect(requests[requests.length - 1]).toContain('offset=0');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort order' }), {
+      target: { value: 'asc' },
+    });
+    await waitFor(() => expect(screen.getByText('message-asc-0')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /#general/i }));
+    await waitFor(() =>
+      expect(
+        requests[requests.length - 1]?.includes(`channelId=${channelId}`) &&
+          requests[requests.length - 1]?.includes('order=asc')
+      ).toBe(true)
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message content search' }), {
+      target: { value: 'hello' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Apply filters/i }));
+    await waitFor(() =>
+      expect(
+        requests[requests.length - 1]?.includes('search=hello') &&
+          requests[requests.length - 1]?.includes('order=asc') &&
+          requests[requests.length - 1]?.includes('offset=0')
+      ).toBe(true)
+    );
+    await waitFor(() => expect(screen.getByText('hello-asc-0')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    await waitFor(() =>
+      expect(
+        requests[requests.length - 1]?.includes('search=hello') &&
+          requests[requests.length - 1]?.includes('order=asc') &&
+          requests[requests.length - 1]?.includes('offset=2')
+      ).toBe(true)
+    );
+  });
+
+  it('ignores stale sorting responses when the order changes quickly', async () => {
+    const archiveId = '99999999-9999-4999-8999-999999999999';
+    const channelId = '333333333333333333';
+    const requests = new Map<string, ReturnType<typeof deferred<Response>>>();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-sort-race', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      const parsed = new URL(url, 'http://localhost');
+      const order = parsed.searchParams.get('order') ?? 'desc';
+      const request = deferred<Response>();
+      requests.set(order, request);
+      return request.promise;
+    });
+
+    let descendingRequest!: Promise<void>;
+    let ascendingRequest!: Promise<void>;
+    act(() => {
+      descendingRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveId, 0, 50, undefined, 'desc', { resetDetail: true });
+      ascendingRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveId, 0, 50, undefined, 'asc', { resetDetail: true });
+    });
+    await waitFor(() => {
+      expect(requests.has('desc')).toBe(true);
+      expect(requests.has('asc')).toBe(true);
+    });
+
+    await act(async () => {
+      requests.get('asc')!.resolve(
+        archivePageResponse(archiveId, channelId, 'Guild Sort', 'current ascending')
+      );
+      await ascendingRequest;
+    });
+    await act(async () => {
+      requests.get('desc')!.resolve(
+        archivePageResponse(archiveId, channelId, 'Guild Sort', 'stale descending')
+      );
+      await descendingRequest;
+    });
+    expect(useArchiveStore.getState().archivePage?.messages[0]?.content).toBe('current ascending');
+    expect(useArchiveStore.getState().isLoadingPage).toBe(false);
   });
 });

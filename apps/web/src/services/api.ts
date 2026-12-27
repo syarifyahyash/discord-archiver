@@ -203,12 +203,16 @@ function filenameFromDisposition(value: string | null, fallback: string): string
 export async function downloadArchiveExport(
   archiveId: string,
   format: ArchiveExportFormat,
-  channelId?: string
+  channelId?: string,
+  order: 'asc' | 'desc' = 'desc'
 ): Promise<void> {
   await ensureCsrfToken();
-  const query = channelId ? `?channelId=${encodeURIComponent(channelId)}` : '';
+  const params = new URLSearchParams();
+  if (channelId) params.set('channelId', channelId);
+  params.set('order', order);
+  const query = params.toString();
   const response = await fetch(
-    `${API_BASE}/archive/${encodeURIComponent(archiveId)}/export/${format}${query}`,
+    `${API_BASE}/archive/${encodeURIComponent(archiveId)}/export/${format}?${query}`,
     {
       credentials: 'same-origin',
       headers: {

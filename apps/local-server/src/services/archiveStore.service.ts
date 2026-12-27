@@ -10,6 +10,19 @@ import { AppError } from '../middleware/errorHandler.js';
 const DEFAULT_MAX_ARCHIVES = 20;
 const DEFAULT_MAX_MESSAGES_PER_ARCHIVE = 100_000;
 
+type ArchiveMessageOrder = 'asc' | 'desc';
+
+function compareArchiveMessages(
+  a: NormalizedMessage,
+  b: NormalizedMessage,
+  order: ArchiveMessageOrder
+): number {
+  const timestampOrder = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+  if (timestampOrder !== 0) return order === 'asc' ? timestampOrder : -timestampOrder;
+  const idOrder = a.id.localeCompare(b.id);
+  return order === 'asc' ? idOrder : -idOrder;
+}
+
 interface StoredArchive {
   archiveId: string;
   ownerSessionId: string;
@@ -210,12 +223,8 @@ export class ArchiveStore {
           return true;
         })
       : archive.messages;
-    const ordered = [...filtered].sort((a, b) => {
-      const timestampOrder = Date.parse(a.timestamp) - Date.parse(b.timestamp);
-      if (timestampOrder !== 0) return options?.order === 'asc' ? timestampOrder : -timestampOrder;
-      const idOrder = a.id.localeCompare(b.id);
-      return options?.order === 'asc' ? idOrder : -idOrder;
-    });
+    const order = options?.order ?? 'desc';
+    const ordered = [...filtered].sort((a, b) => compareArchiveMessages(a, b, order));
 
     const slice = ordered.slice(offset, offset + limit);
     return {
@@ -232,7 +241,8 @@ export class ArchiveStore {
 
   public *iterateMessagesForExport(
     archiveId: string,
-    channelId?: string
+    channelId?: string,
+    order: ArchiveMessageOrder = 'desc'
   ): IterableIterator<NormalizedMessage> {
     const archive = this.archives.get(archiveId);
     if (!archive) {
@@ -242,10 +252,12 @@ export class ArchiveStore {
       throw new AppError(404, 'CHANNEL_NOT_FOUND', 'Channel does not exist in this archive.');
     }
 
-    for (const message of archive.messages) {
-      if (channelId === undefined || message.channelId === channelId) {
-        yield message;
-      }
+    // Export from a sorted copy so archive storage order is never mutated.
+    const messages = archive.messages
+      .filter((message) => channelId === undefined || message.channelId === channelId)
+      .sort((a, b) => compareArchiveMessages(a, b, order));
+    for (const message of messages) {
+      yield message;
     }
   }
 

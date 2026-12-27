@@ -65,6 +65,55 @@ async function authenticatedContext() {
   return { context, cookiePair };
 }
 
+function createOrderedArchive(
+  context: ReturnType<typeof createAppContext>,
+  ownerSessionId: string
+): string {
+  const archiveId = context.archiveStore.createArchive(GUILD_ID, 'Guild Ordered', ownerSessionId);
+  context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general');
+  context.archiveStore.registerChannel(archiveId, OTHER_CHANNEL_ID, 'random');
+  // Deliberately stored out of chronological order. IDs 001 and 003 share a timestamp.
+  context.archiveStore.addMessages(archiveId, [
+    {
+      ...message('100000000000000004', OTHER_CHANNEL_ID, 'message 004'),
+      timestamp: '2024-01-02T00:00:00.000Z',
+    },
+    {
+      ...message('100000000000000003', CHANNEL_ID, 'message 003'),
+      timestamp: '2024-01-01T00:00:00.000Z',
+    },
+    {
+      ...message('100000000000000002', CHANNEL_ID, 'message 002'),
+      timestamp: '2024-01-03T00:00:00.000Z',
+    },
+    {
+      ...message('100000000000000001', CHANNEL_ID, 'message 001'),
+      timestamp: '2024-01-01T00:00:00.000Z',
+    },
+  ]);
+  return archiveId;
+}
+
+function storedMessageIds(
+  context: ReturnType<typeof createAppContext>,
+  archiveId: string
+): string[] {
+  const archives = (
+    context.archiveStore as unknown as {
+      archives: Map<string, { messages: Array<{ id: string }> }>;
+    }
+  ).archives;
+  return archives.get(archiveId)!.messages.map((item) => item.id);
+}
+
+function expectOrderedContents(responseText: string, contents: string[]): void {
+  const positions = contents.map((content) => responseText.indexOf(content));
+  for (const position of positions) expect(position).toBeGreaterThanOrEqual(0);
+  for (let index = 1; index < positions.length; index += 1) {
+    expect(positions[index]).toBeGreaterThan(positions[index - 1]!);
+  }
+}
+
 describe('archive exports', () => {
   it('exports JSON with archive metadata and complete message metadata', async () => {
     const { context, cookiePair } = await authenticatedContext();
@@ -216,7 +265,242 @@ describe('archive exports', () => {
     expect(response.headers['content-type']).toContain('text/html');
     expect(response.text).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
     expect(response.text).not.toContain('<script>alert');
+    expect(response.text).not.toContain('<script src=');
+    expect(response.text).not.toContain('<link ');
     expect(response.text).toContain('https://cdn.example.test/file.txt');
+  });
+
+  it('formats HTML message timestamps in Indonesian WIB while keeping JSON timestamps unchanged', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = context.archiveStore.createArchive(GUILD_ID, 'Guild Date', ownerSessionId);
+    context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general');
+    const datedMessage = {
+      ...message('100000000000000001', CHANNEL_ID, 'dated'),
+      timestamp: '2024-06-07T12:19:00.000Z',
+    };
+    const invalidMessage = {
+      ...message('100000000000000002', CHANNEL_ID, 'invalid date'),
+      timestamp: 'not-a-date',
+    };
+    context.archiveStore.addMessages(archiveId, [datedMessage, invalidMessage]);
+
+    const html = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(html.status).toBe(200);
+    expect(html.text).toContain('Jumat, 7 Juni 2024 pukul 19.19 WIB');
+    expect(html.text).toContain('datetime="2024-06-07T12:19:00.000Z"');
+    expect(html.text).toContain('Tanggal tidak valid');
+    expect(html.text).not.toContain('2024-06-07T12:19:00.000Z</time>');
+
+    const json = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(json.status).toBe(200);
+    expect(json.body.messages[0].timestamp).toBe('2024-06-07T12:19:00.000Z');
+    expect(json.body.updatedAt).toBe(context.archiveStore.getSummary(archiveId).updatedAt);
+  });
+
+  it('assigns deterministic per-author color classes in HTML exports', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = context.archiveStore.createArchive(GUILD_ID, 'Guild Colors', ownerSessionId);
+    context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general');
+    context.archiveStore.addMessages(archiveId, [
+      {
+        ...message('100000000000000001', CHANNEL_ID, 'one', '555000000000000001'),
+        author: { id: '555000000000000001', username: 'alice', displayName: 'Alice', isBot: false },
+      },
+      {
+        ...message('100000000000000002', CHANNEL_ID, 'two', '555000000000000001'),
+        author: { id: '555000000000000001', username: 'alice', displayName: 'Alice', isBot: false },
+      },
+      {
+        ...message('100000000000000003', CHANNEL_ID, 'three', '666000000000000001'),
+        author: { id: '666000000000000001', username: 'bob', displayName: 'Bob', isBot: false },
+      },
+    ]);
+
+    const first = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    const second = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(first.status).toBe(200);
+    const aliceClasses = [...first.text.matchAll(/class="author (author-color-\d+)">Alice /g)].map(
+      (match) => match[1]
+    );
+    const bobClass = first.text.match(/class="author (author-color-\d+)">Bob /)?.[1];
+    expect(aliceClasses).toHaveLength(2);
+    expect(aliceClasses[0]).toBe(aliceClasses[1]);
+    expect(bobClass).toBeTruthy();
+    expect(bobClass).not.toBe(aliceClasses[0]);
+    const classesOf = (html: string) => [
+      ...html.matchAll(/class="author (author-color-\d+)">(Alice|Bob) /g),
+    ].map((match) => `${match[2]}:${match[1]}`);
+    expect(classesOf(second.text)).toEqual(classesOf(first.text));
+    expect(first.text).toContain('.author-color-0{');
+    expect(first.text).toContain('@media (prefers-color-scheme: light)');
+  });
+
+  it('includes guild and channel metadata in full and single-channel HTML exports', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = context.archiveStore.createArchive(
+      GUILD_ID,
+      'Guild <Meta> & Co',
+      ownerSessionId
+    );
+    context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general <chat>');
+    context.archiveStore.registerChannel(archiveId, OTHER_CHANNEL_ID, 'random');
+    context.archiveStore.addMessages(archiveId, [
+      message('100000000000000001', CHANNEL_ID, 'general message'),
+      message('100000000000000002', OTHER_CHANNEL_ID, 'random message'),
+    ]);
+
+    const full = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(full.status).toBe(200);
+    expect(full.text).toContain('Guild &lt;Meta&gt; &amp; Co');
+    expect(full.text).toContain('general &lt;chat&gt;');
+    expect(full.text).toContain('random');
+    expect(full.text).toContain('<dt>Server</dt>');
+    expect(full.text).toContain('<dt>Channels</dt>');
+    expect(full.text).toContain('<dt>Messages</dt><dd>2</dd>');
+    expect(full.text).toContain('<dt>Exported</dt>');
+
+    const channel = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html?channelId=${CHANNEL_ID}`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channel.status).toBe(200);
+    expect(channel.text).toContain('<dt>Channel</dt>');
+    expect(channel.text).toContain('general &lt;chat&gt;');
+    expect(channel.text).not.toContain('#random');
+    expect(channel.text).toContain('<dt>Messages</dt><dd>1</dd>');
+  });
+
+  it('renders safe inline previews for image attachments and embeds with fallback links', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = context.archiveStore.createArchive(GUILD_ID, 'Guild Images', ownerSessionId);
+    context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general');
+    const attachmentUrl = 'https://cdn.example.test/photo.png?size=large&a=1';
+    const embedUrl = 'https://cdn.example.test/embed.jpg';
+    context.archiveStore.addMessages(archiveId, [
+      {
+        ...message('100000000000000001', CHANNEL_ID, 'attachment image'),
+        attachments: [
+          {
+            id: 'img-1',
+            filename: 'photo "one".png',
+            contentType: 'image/png',
+            size: 100,
+            url: attachmentUrl,
+            proxyUrl: null,
+          },
+        ],
+        embeds: [],
+      },
+      {
+        ...message('100000000000000002', CHANNEL_ID, 'embed image'),
+        attachments: [],
+        embeds: [
+          {
+            title: 'Embed <image>',
+            description: null,
+            url: embedUrl,
+          },
+        ],
+      },
+    ]);
+
+    const response = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(response.status).toBe(200);
+    expect(response.text).toContain(
+      `<img src="${attachmentUrl.replace(/&/g, '&amp;')}" alt="photo &quot;one&quot;.png" loading="lazy" referrerpolicy="no-referrer">`
+    );
+    expect(response.text).toContain(`href="${attachmentUrl.replace(/&/g, '&amp;')}" target="_blank" rel="noopener noreferrer"`);
+    expect(response.text).toContain(
+      `<img src="${embedUrl}" alt="Embed &lt;image&gt;" loading="lazy" referrerpolicy="no-referrer">`
+    );
+    expect(response.text).toContain(`href="${attachmentUrl.replace(/&/g, '&amp;')}" target="_blank" rel="noopener noreferrer">${attachmentUrl.replace(/&/g, '&amp;')}</a>`);
+    expect(response.text).toContain(`href="${embedUrl}" target="_blank" rel="noopener noreferrer">${embedUrl}</a>`);
+    expect(response.text).toContain('.image-preview');
+  });
+
+  it('rejects unsafe image URLs and does not duplicate an image used as attachment and embed', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = context.archiveStore.createArchive(GUILD_ID, 'Guild Safety', ownerSessionId);
+    context.archiveStore.registerChannel(archiveId, CHANNEL_ID, 'general');
+    const sharedImage = 'https://cdn.example.test/shared.webp';
+    context.archiveStore.addMessages(archiveId, [
+      {
+        ...message('100000000000000001', CHANNEL_ID, 'unsafe'),
+        attachments: [
+          {
+            id: 'bad-1',
+            filename: 'evil.png',
+            contentType: 'image/png',
+            size: 10,
+            url: 'javascript:alert(1)',
+            proxyUrl: null,
+          },
+          {
+            id: 'bad-2',
+            filename: 'evil2.jpg',
+            contentType: 'image/jpeg',
+            size: 10,
+            url: 'data:image/png;base64,PHN2Zz4=',
+            proxyUrl: null,
+          },
+        ],
+        embeds: [
+          { title: 'Bad', description: null, url: 'vbscript:msgbox(1)' },
+          { title: 'Bad data', description: null, url: 'data:image/png;base64,AAAA' },
+        ],
+      },
+      {
+        ...message('100000000000000002', CHANNEL_ID, 'duplicate'),
+        attachments: [
+          {
+            id: 'dup-1',
+            filename: 'shared.webp',
+            contentType: 'image/webp',
+            size: 10,
+            url: sharedImage,
+            proxyUrl: null,
+          },
+        ],
+        embeds: [{ title: 'Same image', description: null, url: sharedImage }],
+      },
+    ]);
+
+    const response = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(response.status).toBe(200);
+    expect(response.text).not.toContain('javascript:');
+    expect(response.text).not.toContain('vbscript:');
+    expect(response.text).not.toContain('data:image');
+    expect(response.text).not.toContain('src="javascript');
+    const sharedImageMarkup = response.text.split(`<img src="${sharedImage}"`).length - 1;
+    expect(sharedImageMarkup).toBe(1);
+    expect(response.text).toContain('evil.png');
+    expect(response.text).toContain('https://cdn.example.test/shared.webp');
   });
 
   it('supports channel scope, empty archives, invalid input, and ownership checks', async () => {
@@ -268,6 +552,183 @@ describe('archive exports', () => {
       .set('Cookie', cookiePair);
     expect(emptyResponse.status).toBe(200);
     expect(emptyResponse.body.messages).toEqual([]);
+  });
+
+  it('orders JSON exports by desc (default), asc, channel scope, and ID tie-breaker without mutating storage', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = createOrderedArchive(context, ownerSessionId);
+    const originalStorage = storedMessageIds(context, archiveId);
+    expect(originalStorage).toEqual([
+      '100000000000000004',
+      '100000000000000003',
+      '100000000000000002',
+      '100000000000000001',
+    ]);
+
+    const defaultResponse = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(defaultResponse.status).toBe(200);
+    expect(defaultResponse.body.messages.map((item: { id: string }) => item.id)).toEqual([
+      '100000000000000002',
+      '100000000000000004',
+      '100000000000000003',
+      '100000000000000001',
+    ]);
+    expect(defaultResponse.body.messages[0].timestamp).toBe('2024-01-03T00:00:00.000Z');
+    expect(defaultResponse.body.guildName).toBe('Guild Ordered');
+
+    const descResponse = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json?order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(descResponse.status).toBe(200);
+    expect(descResponse.body.messages.map((item: { id: string }) => item.id)).toEqual(
+      defaultResponse.body.messages.map((item: { id: string }) => item.id)
+    );
+
+    const ascResponse = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json?order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(ascResponse.status).toBe(200);
+    expect(ascResponse.body.messages.map((item: { id: string }) => item.id)).toEqual([
+      '100000000000000001',
+      '100000000000000003',
+      '100000000000000004',
+      '100000000000000002',
+    ]);
+
+    const channelAsc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json?channelId=${CHANNEL_ID}&order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelAsc.status).toBe(200);
+    expect(channelAsc.body.messages.map((item: { id: string }) => item.id)).toEqual([
+      '100000000000000001',
+      '100000000000000003',
+      '100000000000000002',
+    ]);
+
+    const channelDesc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/json?channelId=${CHANNEL_ID}&order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelDesc.status).toBe(200);
+    expect(channelDesc.body.messages.map((item: { id: string }) => item.id)).toEqual([
+      '100000000000000002',
+      '100000000000000003',
+      '100000000000000001',
+    ]);
+
+    expect(storedMessageIds(context, archiveId)).toEqual(originalStorage);
+  });
+
+  it('orders CSV exports by desc and asc for full and single-channel exports', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = createOrderedArchive(context, ownerSessionId);
+
+    const fullAsc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/csv?order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(fullAsc.status).toBe(200);
+    expectOrderedContents(fullAsc.text, [
+      'message 001',
+      'message 003',
+      'message 004',
+      'message 002',
+    ]);
+
+    const fullDesc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/csv?order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(fullDesc.status).toBe(200);
+    expectOrderedContents(fullDesc.text, [
+      'message 002',
+      'message 004',
+      'message 003',
+      'message 001',
+    ]);
+
+    const channelAsc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/csv?channelId=${CHANNEL_ID}&order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelAsc.status).toBe(200);
+    expectOrderedContents(channelAsc.text, ['message 001', 'message 003', 'message 002']);
+    expect(channelAsc.text).not.toContain('message 004');
+
+    const channelDesc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/csv?channelId=${CHANNEL_ID}&order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelDesc.status).toBe(200);
+    expectOrderedContents(channelDesc.text, ['message 002', 'message 003', 'message 001']);
+  });
+
+  it('orders HTML exports by desc and asc for full and single-channel exports', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = createOrderedArchive(context, ownerSessionId);
+
+    const fullAsc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html?order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(fullAsc.status).toBe(200);
+    expectOrderedContents(fullAsc.text, [
+      'message 001',
+      'message 003',
+      'message 004',
+      'message 002',
+    ]);
+
+    const fullDesc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html?order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(fullDesc.status).toBe(200);
+    expectOrderedContents(fullDesc.text, [
+      'message 002',
+      'message 004',
+      'message 003',
+      'message 001',
+    ]);
+
+    const channelAsc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html?channelId=${CHANNEL_ID}&order=asc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelAsc.status).toBe(200);
+    expectOrderedContents(channelAsc.text, ['message 001', 'message 003', 'message 002']);
+    expect(channelAsc.text).not.toContain('message 004');
+
+    const channelDesc = await request(context.app)
+      .get(`/api/archive/${archiveId}/export/html?channelId=${CHANNEL_ID}&order=desc`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(channelDesc.status).toBe(200);
+    expectOrderedContents(channelDesc.text, ['message 002', 'message 003', 'message 001']);
+  });
+
+  it('rejects invalid export order values with HTTP 400', async () => {
+    const { context, cookiePair } = await authenticatedContext();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = createOrderedArchive(context, ownerSessionId);
+
+    for (const format of ['json', 'csv', 'html']) {
+      const response = await request(context.app)
+        .get(`/api/archive/${archiveId}/export/${format}?order=sideways`)
+        .set('Host', '127.0.0.1:3001')
+        .set('Cookie', cookiePair);
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('INVALID_FILTER');
+    }
   });
 
   it('stops before writing when the client is already disconnected', async () => {
