@@ -2,7 +2,7 @@
 
 A local-first, desktop-like web application for extracting, exploring, searching, and exporting message history from authorized Discord servers using **your own Discord Bot (BYOB — Bring Your Own Bot)**.
 
-> **Status:** Phase 0 (Architecture Revision) complete. Application code has not been created yet. See [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md) for current progress.
+> **Status:** Phase 1 (Monorepo Foundation) complete. Run `npm install` and `npm run dev` to start the local dashboard and backend health server. Discord Bot integration starts in Phase 2. See [docs/DEVELOPMENT-SETUP.md](docs/DEVELOPMENT-SETUP.md) and [docs/DEVELOPMENT-ROADMAP.md](docs/DEVELOPMENT-ROADMAP.md).
 
 ## Key Features (Planned)
 
@@ -48,6 +48,7 @@ See the step-by-step guide in [docs/DISCORD-INTEGRATION.md](docs/DISCORD-INTEGRA
 
 ## Documentation
 
+- [Development Setup](docs/DEVELOPMENT-SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Security Architecture](docs/SECURITY.md)
 - [Extraction Engine Specification](docs/EXTRACTION-ENGINE.md)

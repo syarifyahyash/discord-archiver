@@ -1,0 +1,25 @@
+{
+  "name": "discord-archive-explorer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first BYOB Discord Archive Explorer monorepo",
+  "workspaces": [
+    "shared/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "npm run dev --workspace=@discord-archiver/local-server",
+    "dev:web": "npm run dev --workspace=@discord-archiver/web",
+    "build": "npm run build --workspace=@discord-archiver/shared-types && npm run build --workspace=@discord-archiver/local-server && npm run build --workspace=@discord-archiver/web",
+    "typecheck": "npm run build --workspace=@discord-archiver/shared-types && npm run typecheck --workspace=@discord-archiver/local-server && npm run typecheck --workspace=@discord-archiver/web",
+    "test": "npm run test --workspace=@discord-archiver/local-server && npm run test --workspace=@discord-archiver/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}

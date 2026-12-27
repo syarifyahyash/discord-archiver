@@ -23,6 +23,7 @@ Benefits:
    - Under **Privileged Gateway Intents**, enable **Message Content Intent**.
    - Click **Save Changes**.
    - *Why?* Without this intent, Discord leaves `content`, `embeds`, `attachments`, and `components` empty for most messages.
+   - *Exceptions (narrow scope):* Even without `MESSAGE_CONTENT`, Discord still populates content for messages sent **by the bot itself**, messages that **directly @mention the bot**, and **direct messages (DMs)** sent to the bot. These exceptions do **not** provide access to general historical server conversations from other members, so `MESSAGE_CONTENT` remains required for archiving.
    - *Threshold note (verified from Discord docs):* Discord uses a unique-user threshold (replacing the legacy 100-guild rule). Bots visible to **fewer than 10,000 unique users** can toggle `MESSAGE_CONTENT` freely; bots at 10,000+ users require verification and review.
 4. **Copy the Bot Token**
    - In the **Bot** tab, click **Reset Token** (or **Copy** if visible) and save it somewhere private temporarily.

@@ -1,6 +1,6 @@
 # Architecture — Discord Archive Explorer
 
-> **Status:** Revised to **Architecture A — Local Backend + Discord Bot (BYOB)** during Phase 0 Revision. No application code or monorepo packages have been created yet.
+> **Status:** **Phase 1 — Monorepo Foundation** implemented (`apps/web`, `apps/local-server`, `shared/types`). Discord.js and BYOB bot integration begin in Phase 2.
 >
 > *Note:* The earlier client-side Discord Data Package ZIP design ([DATA-PACKAGE-STRUCTURE.md](DATA-PACKAGE-STRUCTURE.md)) is retained solely as a superseded historical reference.
 

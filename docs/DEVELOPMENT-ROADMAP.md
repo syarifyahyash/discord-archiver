@@ -1,11 +1,11 @@
 # Development Roadmap — Discord Archive Explorer
 
-> **Status:** Revised for **Architecture A — Local Backend + Discord Bot (BYOB)**. Implementation of Phase 1 requires explicit user approval.
+> **Status:** **Phase 1 — Monorepo Foundation** implemented (awaiting user approval before Phase 2).
 
 | Phase | Title | Status | Complexity |
 |---|---|---|---|
-| Phase 0 | Architecture Revision | ✅ Complete (awaiting approval) | Low |
-| Phase 1 | Monorepo Foundation | ⏳ Pending | Medium |
+| Phase 0 | Architecture Revision | ✅ Complete | Low |
+| Phase 1 | Monorepo Foundation | ✅ Complete (awaiting approval) | Medium |
 | Phase 2 | Discord Integration | ⏳ Pending | Medium–High |
 | Phase 3 | Extraction Engine | ⏳ Pending | High |
 | Phase 4 | Archive Explorer | ⏳ Pending | Medium–High |

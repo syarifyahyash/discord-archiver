@@ -1,6 +1,6 @@
 # Security Architecture — Discord Archive Explorer
 
-> **Status:** Architecture specification established during Phase 0 Revision. No backend or frontend security middleware has been implemented yet.
+> **Status:** Local-server baseline controls implemented in Phase 1 (`127.0.0.1` binding enforcement, `Host`/`Origin` allowlists, `x-dae-client` custom header + JSON content-type checks, security headers). Bot Token and Discord integration controls begin in Phase 2.
 
 ## 1. Security Model Overview
 

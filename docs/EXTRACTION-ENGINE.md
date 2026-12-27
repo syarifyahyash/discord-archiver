@@ -71,10 +71,13 @@ Preserve raw identifiers and ISO 8601 UTC timestamps without fabricating missing
 
 ## 6. Threads & Forum Channels
 
-1. **Active guild threads:** Retrieve via guild active threads endpoint (`GET /guilds/{guild.id}/threads/active` via Discord.js) and group under their `parentId`.
-2. **Public archived threads (`GUILD_TEXT`, `GUILD_ANNOUNCEMENT`):** Paginate `GET /channels/{channel.id}/threads/archived/public` using `before` (ISO 8601 archive timestamp) while `has_more` is `true`. Requires `READ_MESSAGE_HISTORY`.
-3. **Forum channels (`GUILD_FORUM` / `GUILD_MEDIA`):** Every forum post is a thread under the forum parent channel. Fetch active + public archived threads under the forum channel, then paginate messages inside each post thread.
-4. **Private archived threads:** Require `READ_MESSAGE_HISTORY` **and** `MANAGE_THREADS` (or explicit bot membership). Not requested under default least privilege; skip gracefully and report as inaccessible/skipped when not authorized.
+Discord separates threads across four distinct access states that must be handled separately:
+
+1. **Active public threads:** Retrieved via `GET /guilds/{guild.id}/threads/active` (Discord.js `guild.channels.fetchActiveThreads()`); readable if the bot can view the parent channel and read history.
+2. **Active private threads:** Returned by the same guild active threads endpoint **only** if the bot is explicitly a member of the private thread (or holds optional `MANAGE_THREADS`).
+3. **Archived public threads (`GUILD_TEXT`, `GUILD_ANNOUNCEMENT`):** Paginate `GET /channels/{channel.id}/threads/archived/public` using `before` (ISO 8601 archive timestamp) while `has_more` is `true`. Requires `READ_MESSAGE_HISTORY`.
+4. **Archived private threads:** Require `READ_MESSAGE_HISTORY` **and** `MANAGE_THREADS` (via `GET /channels/{channel.id}/threads/archived/private`) or explicit membership/joined endpoints. Not requested under default least privilege; skip gracefully and report as inaccessible/skipped when not authorized.
+5. **Forum channels (`GUILD_FORUM` / `GUILD_MEDIA`):** Every forum post is a public thread under the forum parent channel. Fetch active + public archived threads under the forum channel, then paginate messages inside each post thread.
 
 ## 7. Rate-Limit Handling
 
@@ -93,7 +96,8 @@ Per [Discord Rate Limits documentation](https://discord.com/developers/docs/topi
 ## 9. Memory Management for Large Archives
 
 Because MVP uses temporary **in-memory storage** (no database):
-- Enforce a configurable soft warning threshold (e.g., 100,000–250,000 messages) in the UI to notify users when memory usage is growing large.
+- Do **not** hardcode an unverified maximum message capacity without real benchmarking. Practical limits depend on available RAM, message size, and attachment metadata density.
+- Provide a configurable soft warning threshold (to be calibrated through benchmarking in Phase 3/6) to alert users when memory usage grows large.
 - Store lean normalized message objects (omit unused raw Discord payload fields such as large raw component trees or redundant guild member arrays).
 - Provide an explicit **Clear Archive** action in both backend and frontend to drop references.
 - For exports, stream or chunk serialization where possible in Phase 5 rather than duplicating the full dataset multiple times simultaneously.
