@@ -11,7 +11,7 @@ import { cn } from '../lib/utils';
 import type { BackendConnectionState } from '../stores/system.store';
 import { BackendStatusBadge } from '../components/BackendStatusBadge';
 
-export type NavRoute = 'dashboard' | 'servers' | 'explorer' | 'exports' | 'settings';
+export type NavRoute = 'dashboard' | 'servers' | 'archive' | 'explorer' | 'exports' | 'settings';
 
 interface NavItem {
   id: NavRoute;
@@ -23,6 +23,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'servers', label: 'Servers', icon: Server },
+  { id: 'archive', label: 'Extraction', icon: Archive },
   { id: 'explorer', label: 'Archive Explorer', icon: MessageSquareText, phaseLabel: 'P4' },
   { id: 'exports', label: 'Exports', icon: Download, phaseLabel: 'P5' },
   { id: 'settings', label: 'Settings', icon: Settings },

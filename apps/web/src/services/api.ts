@@ -1,10 +1,15 @@
 import type {
   ApiResponse,
   ApplicationInfo,
+  ArchiveMessagesPage,
+  ArchiveSummary,
+  DiscordChannelsResponse,
   DiscordGuildsResponse,
   DiscordStatusResponse,
+  ExtractionJobProgress,
   HealthStatus,
   SessionBootstrap,
+  StartExtractionRequest,
 } from '@discord-archiver/shared-types';
 
 const API_BASE = '/api';
@@ -18,7 +23,7 @@ export function clearInMemoryCsrfToken(): void {
 
 async function fetchApi<T>(
   path: string,
-  options?: { method?: 'GET' | 'POST'; body?: unknown; csrfToken?: string }
+  options?: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; csrfToken?: string }
 ): Promise<T> {
   const method = options?.method ?? 'GET';
   const headers: Record<string, string> = {
@@ -34,6 +39,8 @@ async function fetchApi<T>(
   if (method === 'POST') {
     headers['Content-Type'] = 'application/json';
     serializedBody = JSON.stringify(options?.body ?? {});
+  } else if (method === 'DELETE') {
+    headers['Content-Type'] = 'application/json';
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
@@ -100,4 +107,62 @@ export async function disconnectDiscordBot(): Promise<DiscordStatusResponse> {
     csrfToken,
     body: {},
   });
+}
+
+export async function fetchGuildChannels(guildId: string): Promise<DiscordChannelsResponse> {
+  await ensureCsrfToken();
+  return fetchApi<DiscordChannelsResponse>(`/discord/guilds/${encodeURIComponent(guildId)}/channels`);
+}
+
+export async function startArchiveExtraction(
+  request: StartExtractionRequest
+): Promise<ExtractionJobProgress> {
+  const csrfToken = await ensureCsrfToken();
+  return fetchApi<ExtractionJobProgress>('/archive/start', {
+    method: 'POST',
+    csrfToken,
+    body: request,
+  });
+}
+
+export async function cancelArchiveExtraction(jobId: string): Promise<ExtractionJobProgress> {
+  const csrfToken = await ensureCsrfToken();
+  return fetchApi<ExtractionJobProgress>('/archive/cancel', {
+    method: 'POST',
+    csrfToken,
+    body: { jobId },
+  });
+}
+
+export async function fetchArchiveJobStatus(jobId: string): Promise<ExtractionJobProgress> {
+  await ensureCsrfToken();
+  return fetchApi<ExtractionJobProgress>(`/archive/status/${encodeURIComponent(jobId)}`);
+}
+
+export async function fetchArchivePage(
+  archiveId: string,
+  options?: { offset?: number; limit?: number; channelId?: string }
+): Promise<{ summary: ArchiveSummary; page: ArchiveMessagesPage }> {
+  await ensureCsrfToken();
+  const params = new URLSearchParams();
+  if (options?.offset !== undefined) params.set('offset', String(options.offset));
+  if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  if (options?.channelId) params.set('channelId', options.channelId);
+  const query = params.toString();
+  return fetchApi<{ summary: ArchiveSummary; page: ArchiveMessagesPage }>(
+    `/archive/${encodeURIComponent(archiveId)}${query ? `?${query}` : ''}`
+  );
+}
+
+export async function deleteArchive(
+  archiveId: string
+): Promise<{ deleted: true; archiveId: string }> {
+  const csrfToken = await ensureCsrfToken();
+  return fetchApi<{ deleted: true; archiveId: string }>(
+    `/archive/${encodeURIComponent(archiveId)}`,
+    {
+      method: 'DELETE',
+      csrfToken,
+    }
+  );
 }

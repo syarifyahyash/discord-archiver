@@ -124,7 +124,11 @@ export function createOriginAndCsrfValidator(config: ServerConfig) {
 
       const rawContentType = req.headers['content-type'] ?? '';
       const mediaType = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
-      if (req.headers['content-length'] !== '0' && mediaType !== 'application/json') {
+      const contentLength = req.headers['content-length'];
+      const hasBody =
+        (contentLength !== undefined && Number.parseInt(contentLength, 10) > 0) ||
+        req.headers['transfer-encoding'] !== undefined;
+      if (hasBody && mediaType !== 'application/json') {
         const payload: ApiResponse<never> = {
           success: false,
           error: {

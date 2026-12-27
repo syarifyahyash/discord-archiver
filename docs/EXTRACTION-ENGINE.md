@@ -75,8 +75,8 @@ Discord separates threads across four distinct access states that must be handle
 
 1. **Active public threads:** Retrieved via `GET /guilds/{guild.id}/threads/active` (Discord.js `guild.channels.fetchActiveThreads()`); readable if the bot can view the parent channel and read history.
 2. **Active private threads:** Returned by the same guild active threads endpoint **only** if the bot is explicitly a member of the private thread (or holds optional `MANAGE_THREADS`).
-3. **Archived public threads (`GUILD_TEXT`, `GUILD_ANNOUNCEMENT`):** Paginate `GET /channels/{channel.id}/threads/archived/public` using `before` (ISO 8601 archive timestamp) while `has_more` is `true`. Requires `READ_MESSAGE_HISTORY`.
-4. **Archived private threads:** Require `READ_MESSAGE_HISTORY` **and** `MANAGE_THREADS` (via `GET /channels/{channel.id}/threads/archived/private`) or explicit membership/joined endpoints. Not requested under default least privilege; skip gracefully and report as inaccessible/skipped when not authorized.
+3. **Archived public threads (`GUILD_TEXT`, `GUILD_ANNOUNCEMENT`):** Discord.js v14's `fetchArchived({ type: 'public', fetchAll: true })` follows the supported archived-thread pagination until `has_more` is exhausted. Requires `READ_MESSAGE_HISTORY`.
+4. **Archived private threads:** Require `READ_MESSAGE_HISTORY` **and** `MANAGE_THREADS` (via `GET /channels/{channel.id}/threads/archived/private`) or explicit membership/joined endpoints. Not requested under default least privilege; the implementation fetches only the supported joined/private results without `MANAGE_THREADS` and skips inaccessible results gracefully.
 5. **Forum channels (`GUILD_FORUM` / `GUILD_MEDIA`):** Every forum post is a public thread under the forum parent channel. Fetch active + public archived threads under the forum channel, then paginate messages inside each post thread.
 
 ## 7. Rate-Limit Handling

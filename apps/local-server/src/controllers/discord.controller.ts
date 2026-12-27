@@ -1,12 +1,17 @@
 import type { NextFunction, Request, Response } from 'express';
 import type {
   ApiResponse,
+  DiscordChannelsResponse,
   DiscordGuildsResponse,
   DiscordStatusResponse,
 } from '@discord-archiver/shared-types';
 import type { DiscordBotService } from '../services/discord.service.js';
+import type { ChannelDiscoveryService } from '../services/channelDiscovery.service.js';
 
-export function createDiscordController(discordService: DiscordBotService) {
+export function createDiscordController(
+  discordService: DiscordBotService,
+  discoveryService: ChannelDiscoveryService
+) {
   return {
     getStatus(_req: Request, res: Response): void {
       const payload: ApiResponse<DiscordStatusResponse> = {
@@ -25,6 +30,20 @@ export function createDiscordController(discordService: DiscordBotService) {
             guilds,
             fetchedAt: new Date().toISOString(),
           },
+        };
+        res.status(200).json(payload);
+      } catch (err) {
+        next(err);
+      }
+    },
+
+    async getGuildChannels(req: Request, res: Response, next: NextFunction): Promise<void> {
+      try {
+        const guildId = req.params.guildId ?? '';
+        const channels = await discoveryService.discoverGuildChannels(guildId);
+        const payload: ApiResponse<DiscordChannelsResponse> = {
+          success: true,
+          data: channels,
         };
         res.status(200).json(payload);
       } catch (err) {

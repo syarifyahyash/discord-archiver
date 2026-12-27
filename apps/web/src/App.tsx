@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AppLayout, type NavRoute } from './layouts/AppLayout';
 import { Dashboard } from './pages/Dashboard';
 import { ServersPage } from './pages/ServersPage';
+import { ArchivePage } from './pages/ArchivePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { useSystemStore } from './stores/system.store';
@@ -23,6 +24,7 @@ export function App() {
     >
       {activeRoute === 'dashboard' && <Dashboard />}
       {activeRoute === 'servers' && <ServersPage />}
+      {activeRoute === 'archive' && <ArchivePage />}
       {activeRoute === 'explorer' && (
         <PlaceholderPage
           title="Archive Explorer"

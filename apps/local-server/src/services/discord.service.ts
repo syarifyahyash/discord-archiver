@@ -1,14 +1,62 @@
-import { Client, GatewayIntentBits } from 'discord.js';
+import {
+  ChannelType,
+  Client,
+  GatewayIntentBits,
+  PermissionFlagsBits,
+  type AnyThreadChannel,
+  type GuildBasedChannel,
+  type Message,
+} from 'discord.js';
 import type {
   ApiError,
   DiscordBotInfo,
   DiscordConnectionState,
   DiscordGuildSummary,
   DiscordStatusResponse,
+  MessageAttachment,
+  MessageEmbedSummary,
+  MessageReactionSummary,
+  MessageReferenceInfo,
 } from '@discord-archiver/shared-types';
 import { AppError } from '../middleware/errorHandler.js';
 
 const CONNECT_TIMEOUT_MS = 15_000;
+export const SNOWFLAKE_REGEX = /^\d{17,20}$/;
+
+export interface RawChannelDescriptor {
+  id: string;
+  guildId: string;
+  name: string;
+  rawType: number;
+  parentId: string | null;
+  parentName: string | null;
+  position: number | null;
+  isThread: boolean;
+  isPrivateThread: boolean;
+  isArchived: boolean;
+  canViewChannel: boolean;
+  canReadHistory: boolean;
+  canConnectVoice: boolean;
+  isThreadMember: boolean;
+}
+
+export interface RawDiscordMessage {
+  id: string;
+  channelId: string;
+  guildId: string;
+  authorId: string;
+  authorUsername: string;
+  authorDisplayName: string | null;
+  authorIsBot: boolean;
+  content: string;
+  timestamp: string;
+  editedTimestamp: string | null;
+  type: number;
+  reference: MessageReferenceInfo | null;
+  attachments: MessageAttachment[];
+  embeds: MessageEmbedSummary[];
+  reactions: MessageReactionSummary[];
+}
 
 export interface DiscordClientAdapter {
   connect(token: string): Promise<{
@@ -16,7 +64,31 @@ export interface DiscordClientAdapter {
     guildCount: number;
   }>;
   listGuilds(): Promise<DiscordGuildSummary[]>;
+  listGuildChannels(guildId: string): Promise<RawChannelDescriptor[]>;
+  fetchMessagesPage(
+    channelId: string,
+    options: { before?: string; limit: number }
+  ): Promise<RawDiscordMessage[]>;
   destroy(): Promise<void>;
+}
+
+export async function fetchArchivedThreads(
+  threadManager: {
+    fetchArchived(options?: {
+      type?: 'public' | 'private';
+      fetchAll?: boolean;
+      limit?: number;
+    }): Promise<{ threads: { values(): Iterable<AnyThreadChannel> } }>;
+  },
+  type: 'public' | 'private',
+  fetchAll: boolean
+): Promise<AnyThreadChannel[]> {
+  const fetched = await threadManager.fetchArchived({
+    type,
+    fetchAll,
+    ...(fetchAll ? {} : { limit: 100 }),
+  });
+  return Array.from(fetched.threads.values());
 }
 
 function sanitizeMessage(raw: string, token?: string): string {
@@ -24,7 +96,6 @@ function sanitizeMessage(raw: string, token?: string): string {
   if (token && token.length > 0) {
     clean = clean.split(token).join('[REDACTED]');
   }
-  // Redact common Discord bot token shapes as defense in depth.
   clean = clean.replace(/[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{20,}/g, '[REDACTED]');
   return clean;
 }
@@ -71,10 +142,62 @@ function mapConnectionError(err: unknown, token: string): ApiError {
   };
 }
 
+function mapDiscordMessage(msg: Message, fallbackChannelId: string): RawDiscordMessage {
+  const attachments: MessageAttachment[] = Array.from(msg.attachments.values()).map((att) => ({
+    id: att.id,
+    filename: att.name ?? 'attachment',
+    contentType: att.contentType ?? null,
+    size: att.size,
+    url: att.url,
+    proxyUrl: att.proxyURL ?? null,
+  }));
+
+  const embeds: MessageEmbedSummary[] = msg.embeds.map((embed) => ({
+    title: embed.title ?? null,
+    description: embed.description ?? null,
+    url: embed.url ?? null,
+  }));
+
+  const reactions: MessageReactionSummary[] = Array.from(msg.reactions.cache.values()).map(
+    (reaction) => ({
+      emoji: reaction.emoji.name ?? reaction.emoji.id ?? 'unknown',
+      count: reaction.count,
+    })
+  );
+
+  const reference: MessageReferenceInfo | null = msg.reference
+    ? {
+        messageId: msg.reference.messageId ?? null,
+        channelId: msg.reference.channelId ?? null,
+        guildId: msg.reference.guildId ?? null,
+      }
+    : null;
+
+  return {
+    id: msg.id,
+    channelId: msg.channelId ?? fallbackChannelId,
+    guildId: msg.guildId ?? '',
+    authorId: msg.author.id,
+    authorUsername: msg.author.username,
+    authorDisplayName: msg.member?.displayName ?? msg.author.globalName ?? null,
+    authorIsBot: msg.author.bot,
+    content: msg.content ?? '',
+    timestamp: msg.createdAt.toISOString(),
+    editedTimestamp: msg.editedAt ? msg.editedAt.toISOString() : null,
+    type: msg.type,
+    reference,
+    attachments,
+    embeds,
+    reactions,
+  };
+}
+
 class DiscordJsClientAdapter implements DiscordClientAdapter {
   private client: Client | null = null;
 
   public async connect(token: string): Promise<{ bot: DiscordBotInfo; guildCount: number }> {
+    // Phase 3 requires Guilds (structure/permissions), GuildMessages (message events/metadata),
+    // and MessageContent (privileged intent for text/embeds/attachments).
     const client = new Client({
       intents: [
         GatewayIntentBits.Guilds,
@@ -144,6 +267,129 @@ class DiscordJsClientAdapter implements DiscordClientAdapter {
     return guilds;
   }
 
+  public async listGuildChannels(guildId: string): Promise<RawChannelDescriptor[]> {
+    const client = this.client;
+    if (!client || !client.isReady()) {
+      throw new AppError(409, 'BOT_NOT_CONNECTED', 'Discord bot is not currently connected.');
+    }
+
+    const guild = client.guilds.cache.get(guildId);
+    if (!guild) {
+      throw new AppError(404, 'GUILD_NOT_ACCESSIBLE', 'Guild is not accessible by the connected bot.');
+    }
+
+    const me = guild.members.me ?? (await guild.members.fetchMe());
+    const fetchedChannels = await guild.channels.fetch();
+    const byId = new Map<string, GuildBasedChannel>();
+    const descriptors = new Map<string, RawChannelDescriptor>();
+
+    for (const ch of fetchedChannels.values()) {
+      if (ch) byId.set(ch.id, ch);
+    }
+
+    const toDescriptor = (ch: GuildBasedChannel | AnyThreadChannel): RawChannelDescriptor => {
+      const perms = ch.permissionsFor(me);
+      const isThread = ch.isThread();
+      const parentChannel = ch.parentId ? byId.get(ch.parentId) : undefined;
+      const isPrivateThread = ch.type === ChannelType.PrivateThread;
+      const hasManageThreads = perms?.has(PermissionFlagsBits.ManageThreads) ?? false;
+      const isJoined = isThread ? Boolean(ch.joined) : false;
+
+      return {
+        id: ch.id,
+        guildId: guild.id,
+        name: ch.name,
+        rawType: ch.type,
+        parentId: ch.parentId ?? null,
+        parentName: parentChannel?.name ?? ch.parent?.name ?? null,
+        position: 'position' in ch && typeof ch.position === 'number' ? ch.position : null,
+        isThread,
+        isPrivateThread,
+        isArchived: isThread ? Boolean(ch.archived) : false,
+        canViewChannel: perms?.has(PermissionFlagsBits.ViewChannel) ?? false,
+        canReadHistory: perms?.has(PermissionFlagsBits.ReadMessageHistory) ?? false,
+        canConnectVoice: perms?.has(PermissionFlagsBits.Connect) ?? false,
+        isThreadMember: isJoined || hasManageThreads,
+      };
+    };
+
+    for (const ch of byId.values()) {
+      descriptors.set(ch.id, toDescriptor(ch));
+    }
+
+    // Active threads in guild
+    try {
+      const active = await guild.channels.fetchActiveThreads();
+      for (const thread of active.threads.values()) {
+        descriptors.set(thread.id, toDescriptor(thread));
+      }
+    } catch {
+      // Ignore if guild-level active thread fetch fails; parent channels remain listed.
+    }
+
+    // Archived public threads (requires READ_MESSAGE_HISTORY) and joined private archived threads
+    for (const ch of byId.values()) {
+      if (!('threads' in ch)) continue;
+      const perms = ch.permissionsFor(me);
+      const canRead =
+        (perms?.has(PermissionFlagsBits.ViewChannel) ?? false) &&
+        (perms?.has(PermissionFlagsBits.ReadMessageHistory) ?? false);
+      if (!canRead) continue;
+
+      try {
+        // discord.js v14 supports fetchAll for archived thread pagination. Discord may
+        // still reject this for inaccessible channels; that case is handled below.
+        const publicArchived = await fetchArchivedThreads(ch.threads, 'public', true);
+        for (const thread of publicArchived) {
+          descriptors.set(thread.id, toDescriptor(thread));
+        }
+      } catch {
+        // Channel may not support archived threads or lack access; continue.
+      }
+
+      if (ch.type === ChannelType.GuildText || ch.type === ChannelType.GuildAnnouncement) {
+        try {
+          // Without MANAGE_THREADS, Discord only allows fetching joined private archived threads.
+          const hasManageThreads = perms?.has(PermissionFlagsBits.ManageThreads) ?? false;
+          const privateArchived = await fetchArchivedThreads(
+            ch.threads,
+            'private',
+            hasManageThreads
+          );
+          for (const thread of privateArchived) {
+            descriptors.set(thread.id, toDescriptor(thread));
+          }
+        } catch {
+          // Expected 403 when bot lacks MANAGE_THREADS and cannot list non-joined private threads.
+        }
+      }
+    }
+
+    return Array.from(descriptors.values());
+  }
+
+  public async fetchMessagesPage(
+    channelId: string,
+    options: { before?: string; limit: number }
+  ): Promise<RawDiscordMessage[]> {
+    const client = this.client;
+    if (!client || !client.isReady()) {
+      throw new AppError(409, 'BOT_NOT_CONNECTED', 'Discord bot is not currently connected.');
+    }
+
+    const channel = await client.channels.fetch(channelId);
+    if (!channel || !channel.isTextBased()) {
+      throw new AppError(404, 'CHANNEL_NOT_TEXT', 'Target channel is missing or not text-based.');
+    }
+
+    const fetched = await channel.messages.fetch({
+      limit: Math.min(100, Math.max(1, options.limit)),
+      before: options.before,
+    });
+
+    return Array.from(fetched.values()).map((msg) => mapDiscordMessage(msg, channelId));
+  }
+
   public async destroy(): Promise<void> {
     const existing = this.client;
     this.client = null;
@@ -177,6 +423,10 @@ export class DiscordBotService {
     };
   }
 
+  public isConnected(): boolean {
+    return this.state === 'connected' && this.activeAdapter !== null;
+  }
+
   public async connect(rawToken: unknown): Promise<DiscordStatusResponse> {
     if (typeof rawToken !== 'string') {
       throw new AppError(400, 'INVALID_TOKEN_FORMAT', 'Bot token must be a non-empty string.');
@@ -195,7 +445,6 @@ export class DiscordBotService {
       );
     }
 
-    // Tear down any prior connection before establishing a new one.
     await this.disconnect();
 
     this.state = 'connecting';
@@ -212,7 +461,6 @@ export class DiscordBotService {
       this.lastError = null;
       return this.getStatus();
     } catch (err) {
-      // Ensure no dangling client remains after failure.
       await adapter.destroy().catch(() => {});
       this.activeAdapter = null;
       this.bot = null;
@@ -233,6 +481,26 @@ export class DiscordBotService {
     const guilds = await this.activeAdapter.listGuilds();
     this.guildCount = guilds.length;
     return guilds;
+  }
+
+  public async listGuildChannels(guildId: string): Promise<RawChannelDescriptor[]> {
+    if (this.state !== 'connected' || !this.activeAdapter) {
+      throw new AppError(409, 'BOT_NOT_CONNECTED', 'Connect a Discord bot before listing channels.');
+    }
+    if (!SNOWFLAKE_REGEX.test(guildId)) {
+      throw new AppError(400, 'INVALID_GUILD_ID', 'Invalid Discord guild ID format.');
+    }
+    return this.activeAdapter.listGuildChannels(guildId);
+  }
+
+  public async fetchMessagesPage(
+    channelId: string,
+    options: { before?: string; limit: number }
+  ): Promise<RawDiscordMessage[]> {
+    if (this.state !== 'connected' || !this.activeAdapter) {
+      throw new AppError(409, 'BOT_NOT_CONNECTED', 'Discord bot is disconnected.');
+    }
+    return this.activeAdapter.fetchMessagesPage(channelId, options);
   }
 
   public async disconnect(): Promise<DiscordStatusResponse> {

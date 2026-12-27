@@ -5,6 +5,7 @@ import type { ServerConfig } from '../src/config/env.js';
 import { SessionStore } from '../src/services/session.service.js';
 import {
   DiscordBotService,
+  fetchArchivedThreads,
   type DiscordClientAdapter,
 } from '../src/services/discord.service.js';
 
@@ -225,6 +226,20 @@ describe('Session & CSRF security', () => {
 });
 
 describe('Discord bot integration lifecycle & token protection', () => {
+  it('requests all supported public archived threads instead of stopping at 100', async () => {
+    const threads = Array.from({ length: 150 }, (_, index) => ({
+      id: String(index),
+    })) as never[];
+    const fetchArchived = vi.fn().mockResolvedValue({
+      threads: { values: () => threads.values() },
+    });
+
+    const result = await fetchArchivedThreads({ fetchArchived }, 'public', true);
+
+    expect(result).toHaveLength(150);
+    expect(fetchArchived).toHaveBeenCalledWith({ type: 'public', fetchAll: true });
+  });
+
   it('rejects empty bot tokens', async () => {
     const discordService = new DiscordBotService(() => createMockAdapter().adapter);
     const { app } = createAppContext(testConfig, { discordService });
