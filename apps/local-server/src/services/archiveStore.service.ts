@@ -230,6 +230,25 @@ export class ArchiveStore {
     };
   }
 
+  public *iterateMessagesForExport(
+    archiveId: string,
+    channelId?: string
+  ): IterableIterator<NormalizedMessage> {
+    const archive = this.archives.get(archiveId);
+    if (!archive) {
+      throw new AppError(404, 'ARCHIVE_NOT_FOUND', 'Archive does not exist.');
+    }
+    if (channelId !== undefined && !archive.channelCounts.has(channelId)) {
+      throw new AppError(404, 'CHANNEL_NOT_FOUND', 'Channel does not exist in this archive.');
+    }
+
+    for (const message of archive.messages) {
+      if (channelId === undefined || message.channelId === channelId) {
+        yield message;
+      }
+    }
+  }
+
   public deleteArchive(archiveId: string): boolean {
     const archive = this.archives.get(archiveId);
     if (!archive) return false;

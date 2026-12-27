@@ -13,6 +13,8 @@ import {
   fetchArchiveJobStatus,
   fetchArchivePage,
   fetchGuildChannels,
+  downloadArchiveExport,
+  type ArchiveExportFormat,
   startArchiveExtraction,
 } from '../services/api';
 
@@ -40,6 +42,8 @@ interface ArchiveState {
   isCancelling: boolean;
   isLoadingPage: boolean;
   extractionError: string | null;
+  exportingFormat: ArchiveExportFormat | null;
+  exportError: string | null;
   loadGuildChannels: (guildId: string) => Promise<void>;
   startExtraction: (request: StartExtractionRequest) => Promise<void>;
   pollJobStatus: () => Promise<void>;
@@ -54,6 +58,7 @@ interface ArchiveState {
     options?: { resetDetail?: boolean; filters?: ArchiveFilters }
   ) => Promise<void>;
   clearArchiveDetail: () => void;
+  exportArchive: (format: ArchiveExportFormat, channelId?: string) => Promise<void>;
   removeArchive: (archiveId: string) => Promise<void>;
   reset: () => void;
 }
@@ -73,6 +78,8 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
   isCancelling: false,
   isLoadingPage: false,
   extractionError: null,
+  exportingFormat: null,
+  exportError: null,
 
   loadGuildChannels: async (guildId: string) => {
     set({ loadingChannelsGuildId: guildId, channelsError: null });
@@ -208,6 +215,21 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     });
   },
 
+  exportArchive: async (format: ArchiveExportFormat, channelId?: string) => {
+    const archiveId = get().archiveSummary?.archiveId;
+    if (!archiveId || get().exportingFormat) return;
+    set({ exportingFormat: format, exportError: null });
+    try {
+      await downloadArchiveExport(archiveId, format, channelId);
+      set({ exportingFormat: null });
+    } catch (err) {
+      set({
+        exportingFormat: null,
+        exportError: err instanceof Error ? err.message : 'Failed to export archive.',
+      });
+    }
+  },
+
   removeArchive: async (archiveId: string) => {
     try {
       await deleteArchive(archiveId);
@@ -242,6 +264,8 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
       isCancelling: false,
       isLoadingPage: false,
       extractionError: null,
+      exportingFormat: null,
+      exportError: null,
     });
   },
 }));

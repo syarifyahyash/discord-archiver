@@ -515,4 +515,85 @@ describe('ServersPage & ArchivePage Phase 3 flows', () => {
     expect(requests[requests.length - 1]).toContain(`channelId=${channelId}`);
     expect(requests[requests.length - 1]).not.toContain('search=');
   });
+
+  it('downloads full-archive and selected-channel exports from the viewer', async () => {
+    const archiveId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const channelId = '333333333333333333';
+    const requests: string[] = [];
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:archive'),
+      revokeObjectURL: vi.fn(),
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-export', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      if (url.endsWith('/api/archive')) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              archiveId,
+              guildId: '111111111111111111',
+              guildName: 'Guild Export',
+              createdAt: '2026-12-27T04:00:00.000Z',
+              updatedAt: '2026-12-27T04:00:00.000Z',
+              messageCount: 1,
+              channelCount: 1,
+              channels: [{ channelId, channelName: 'general', messageCount: 1 }],
+            },
+          ],
+        });
+      }
+      if (url.includes('/export/')) {
+        return new Response('exported', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Disposition': 'attachment; filename="guild.json"',
+          },
+        });
+      }
+      if (url.includes(`/api/archive/${archiveId}`)) {
+        return archivePageResponse(archiveId, channelId, 'Guild Export', 'message');
+      }
+      return jsonResponse({ success: false, error: { code: 'NOT_FOUND', message: '404' } }, 404);
+    });
+
+    try {
+      render(<ArchiveExplorerPage />);
+      await waitFor(() => expect(screen.getByText('Guild Export')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('Guild Export'));
+      await waitFor(() => expect(screen.getByRole('button', { name: /#general/i })).toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: /Export JSON/i }));
+      await waitFor(() => expect(requests.some((url) => url.endsWith('/export/json'))).toBe(true));
+
+      fireEvent.click(screen.getByRole('button', { name: /#general/i }));
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Export scope' })).toBeInTheDocument());
+      fireEvent.change(screen.getByRole('combobox', { name: 'Export scope' }), {
+        target: { value: 'channel' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Export CSV/i }));
+      await waitFor(() =>
+        expect(
+          requests.some(
+            (url) => url.includes('/export/csv') && url.includes(`channelId=${channelId}`)
+          )
+        ).toBe(true)
+      );
+    } finally {
+      clickSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -13,6 +13,7 @@ import type {
 } from '@discord-archiver/shared-types';
 
 const API_BASE = '/api';
+export type ArchiveExportFormat = 'json' | 'csv' | 'html';
 
 // Held strictly in module memory — never persisted to localStorage or sessionStorage.
 let inMemoryCsrfToken: string | null = null;
@@ -184,4 +185,56 @@ export async function deleteArchive(
       csrfToken,
     }
   );
+}
+
+function filenameFromDisposition(value: string | null, fallback: string): string {
+  const match = value?.match(/filename="([^"]+)"/i);
+  return match?.[1] || fallback;
+}
+
+export async function downloadArchiveExport(
+  archiveId: string,
+  format: ArchiveExportFormat,
+  channelId?: string
+): Promise<void> {
+  await ensureCsrfToken();
+  const query = channelId ? `?channelId=${encodeURIComponent(channelId)}` : '';
+  const response = await fetch(
+    `${API_BASE}/archive/${encodeURIComponent(archiveId)}/export/${format}${query}`,
+    {
+      credentials: 'same-origin',
+      headers: {
+        Accept:
+          format === 'json'
+            ? 'application/json'
+            : format === 'csv'
+              ? 'text/csv'
+              : 'text/html',
+        'x-dae-client': 'web',
+      },
+    }
+  );
+
+  if (!response.ok) {
+    let message = `Export failed with status ${response.status}`;
+    try {
+      const payload = (await response.json()) as ApiResponse<never>;
+      message = payload.error?.message ?? message;
+    } catch {
+      // Keep the status-based fallback when the server did not return JSON.
+    }
+    throw new Error(message);
+  }
+
+  const blob = await response.blob();
+  const filename = filenameFromDisposition(
+    response.headers.get('Content-Disposition'),
+    `archive-${archiveId}.${format}`
+  );
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
 }

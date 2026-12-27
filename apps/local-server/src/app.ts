@@ -15,6 +15,7 @@ import { DiscordBotService } from './services/discord.service.js';
 import { ChannelDiscoveryService } from './services/channelDiscovery.service.js';
 import { ArchiveStore } from './services/archiveStore.service.js';
 import { ExtractionEngine } from './services/extraction.service.js';
+import { ArchiveExportService } from './services/export.service.js';
 
 export interface AppContext {
   app: Express;
@@ -23,6 +24,7 @@ export interface AppContext {
   discoveryService: ChannelDiscoveryService;
   archiveStore: ArchiveStore;
   extractionEngine: ExtractionEngine;
+  exportService: ArchiveExportService;
 }
 
 export function createAppContext(
@@ -42,6 +44,7 @@ export function createAppContext(
   const extractionEngine =
     overrides?.extractionEngine ??
     new ExtractionEngine(discordService, discoveryService, archiveStore);
+  const exportService = new ArchiveExportService(archiveStore);
 
   app.disable('x-powered-by');
   app.use(securityHeaders);
@@ -54,7 +57,10 @@ export function createAppContext(
   app.use('/api', createSystemRouter(config));
   app.use('/api/session', createSessionRouter(config, sessionStore));
   app.use('/api/discord', createDiscordRouter(discordService, discoveryService, sessionStore));
-  app.use('/api/archive', createArchiveRouter(discordService, extractionEngine, archiveStore, sessionStore));
+  app.use(
+    '/api/archive',
+    createArchiveRouter(discordService, extractionEngine, archiveStore, sessionStore, exportService)
+  );
   app.use('/api', notFoundHandler);
 
   app.use(notFoundHandler);
@@ -67,6 +73,7 @@ export function createAppContext(
     discoveryService,
     archiveStore,
     extractionEngine,
+    exportService,
   };
 }
 

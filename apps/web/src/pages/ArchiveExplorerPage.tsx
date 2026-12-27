@@ -162,9 +162,12 @@ export function ArchiveExplorerPage() {
     archivePage,
     isLoadingPage,
     extractionError,
+    exportingFormat,
+    exportError,
     loadArchives,
     loadArchivePage,
     clearArchiveDetail,
+    exportArchive,
   } = useArchiveStore();
   const [selectedArchiveId, setSelectedArchiveId] = useState<string | null>(null);
   const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
@@ -172,6 +175,7 @@ export function ArchiveExplorerPage() {
   const [authorId, setAuthorId] = useState('');
   const [afterDate, setAfterDate] = useState('');
   const [beforeDate, setBeforeDate] = useState('');
+  const [exportScope, setExportScope] = useState<'archive' | 'channel'>('archive');
 
   useEffect(() => {
     void loadArchives();
@@ -189,6 +193,7 @@ export function ArchiveExplorerPage() {
     setAuthorId('');
     setAfterDate('');
     setBeforeDate('');
+    setExportScope('archive');
     void loadArchivePage(archiveId, 0, 50, undefined, 'desc', { resetDetail: true, filters: {} });
   }
 
@@ -199,6 +204,7 @@ export function ArchiveExplorerPage() {
     setAuthorId('');
     setAfterDate('');
     setBeforeDate('');
+    setExportScope(channelId ? 'channel' : 'archive');
     void loadArchivePage(selectedArchiveId, 0, 50, channelId ?? undefined, 'desc', {
       resetDetail: true,
       filters: {},
@@ -224,6 +230,7 @@ export function ArchiveExplorerPage() {
     setAuthorId('');
     setAfterDate('');
     setBeforeDate('');
+    setExportScope('archive');
     void loadArchivePage(selectedArchiveId, 0, 50, selectedChannelId, 'desc', {
       resetDetail: true,
       filters: {},
@@ -309,6 +316,7 @@ export function ArchiveExplorerPage() {
             setAuthorId('');
             setAfterDate('');
             setBeforeDate('');
+            setExportScope('archive');
           }}
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Archives
@@ -326,6 +334,11 @@ export function ArchiveExplorerPage() {
       {extractionError && !archiveSummary && (
         <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
           {extractionError}
+        </div>
+      )}
+      {exportError && (
+        <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+          {exportError}
         </div>
       )}
 
@@ -358,6 +371,39 @@ export function ArchiveExplorerPage() {
               <CardDescription>
                 {archivePage.totalCount} message{archivePage.totalCount === 1 ? '' : 's'} · newest first
               </CardDescription>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label className="text-xs text-slate-400">
+                  <span className="sr-only">Export scope</span>
+                  <select
+                    aria-label="Export scope"
+                    value={exportScope}
+                    disabled={!selectedChannelId || exportingFormat !== null}
+                    onChange={(event) =>
+                      setExportScope(event.target.value as 'archive' | 'channel')
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
+                  >
+                    <option value="archive">Entire archive</option>
+                    <option value="channel">Selected channel</option>
+                  </select>
+                </label>
+                {(['json', 'csv', 'html'] as const).map((format) => (
+                  <Button
+                    key={format}
+                    variant="outline"
+                    disabled={exportingFormat !== null}
+                    onClick={() =>
+                      void exportArchive(
+                        format,
+                        exportScope === 'channel' ? selectedChannelId ?? undefined : undefined
+                      )
+                    }
+                  >
+                    {exportingFormat === format ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+                    Export {format.toUpperCase()}
+                  </Button>
+                ))}
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               {selectedChannelId && (

@@ -32,6 +32,19 @@ export function createErrorHandler(config: ServerConfig) {
     res: Response,
     _next: NextFunction
   ): void {
+    if (res.headersSent || res.destroyed) {
+      if (config.nodeEnv !== 'test') {
+        console.error(
+          '[local-server] Error after response started:',
+          err instanceof Error ? err.message : err
+        );
+      }
+      if (!res.destroyed) {
+        res.destroy(err instanceof Error ? err : undefined);
+      }
+      return;
+    }
+
     if (err instanceof AppError) {
       const payload: ApiResponse<never> = {
         success: false,

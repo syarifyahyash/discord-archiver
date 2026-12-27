@@ -9,6 +9,11 @@ import type {
 import { AppError } from '../middleware/errorHandler.js';
 import type { ArchiveStore } from '../services/archiveStore.service.js';
 import type { ExtractionEngine } from '../services/extraction.service.js';
+import {
+  isClientDisconnectedError,
+  type ArchiveExportFormat,
+  type ArchiveExportService,
+} from '../services/export.service.js';
 import type { SessionRequest } from '../middleware/session.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,6 +53,11 @@ function assertUuid(value: string | undefined, label: string): string {
     throw new AppError(400, 'INVALID_ID', `Invalid ${label} format.`);
   }
   return value;
+}
+
+function assertExportFormat(value: string | undefined): ArchiveExportFormat {
+  if (value === 'json' || value === 'csv' || value === 'html') return value;
+  throw new AppError(400, 'INVALID_EXPORT_FORMAT', 'Unsupported archive export format.');
 }
 
 function parseQueryText(value: unknown, label: string, maxLength: number): string | undefined {
@@ -102,7 +112,8 @@ function assertArchiveOwnedBySession(
 
 export function createArchiveController(
   extractionEngine: ExtractionEngine,
-  archiveStore: ArchiveStore
+  archiveStore: ArchiveStore,
+  exportService: ArchiveExportService
 ) {
   return {
     list(req: Request, res: Response, next: NextFunction): void {
@@ -218,6 +229,39 @@ export function createArchiveController(
         };
         res.status(200).json(payload);
       } catch (err) {
+        next(err);
+      }
+    },
+
+    async exportArchive(req: Request, res: Response, next: NextFunction): Promise<void> {
+      try {
+        const archiveId = assertUuid(req.params.archiveId, 'archiveId');
+        assertArchiveOwnedBySession(
+          archiveStore,
+          archiveId,
+          (req as SessionRequest).daeSession?.id
+        );
+        const format = assertExportFormat(req.params.format);
+        const channelId = parseSnowflakeQuery(req.query.channelId, 'channelId');
+        if (
+          channelId !== undefined &&
+          !archiveStore.getSummary(archiveId).channels.some((channel) => channel.channelId === channelId)
+        ) {
+          throw new AppError(404, 'CHANNEL_NOT_FOUND', 'Channel does not exist in this archive.');
+        }
+        await exportService.writeExport(format, archiveId, channelId, req, res);
+      } catch (err) {
+        if (isClientDisconnectedError(err) || req.aborted || req.destroyed || res.destroyed) return;
+        if (res.headersSent) {
+          console.error(
+            '[local-server] Archive export failed after response started:',
+            err instanceof Error ? err.message : err
+          );
+          if (!res.destroyed) {
+            res.destroy(err instanceof Error ? err : undefined);
+          }
+          return;
+        }
         next(err);
       }
     },
