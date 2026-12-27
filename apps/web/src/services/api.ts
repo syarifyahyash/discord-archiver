@@ -141,17 +141,36 @@ export async function fetchArchiveJobStatus(jobId: string): Promise<ExtractionJo
 
 export async function fetchArchivePage(
   archiveId: string,
-  options?: { offset?: number; limit?: number; channelId?: string }
+  options?: {
+    offset?: number;
+    limit?: number;
+    channelId?: string;
+    order?: 'asc' | 'desc';
+    search?: string;
+    authorId?: string;
+    afterDate?: string;
+    beforeDate?: string;
+  }
 ): Promise<{ summary: ArchiveSummary; page: ArchiveMessagesPage }> {
   await ensureCsrfToken();
   const params = new URLSearchParams();
   if (options?.offset !== undefined) params.set('offset', String(options.offset));
   if (options?.limit !== undefined) params.set('limit', String(options.limit));
   if (options?.channelId) params.set('channelId', options.channelId);
+  if (options?.order) params.set('order', options.order);
+  if (options?.search?.trim()) params.set('search', options.search.trim());
+  if (options?.authorId?.trim()) params.set('authorId', options.authorId.trim());
+  if (options?.afterDate) params.set('after', options.afterDate);
+  if (options?.beforeDate) params.set('before', options.beforeDate);
   const query = params.toString();
   return fetchApi<{ summary: ArchiveSummary; page: ArchiveMessagesPage }>(
     `/archive/${encodeURIComponent(archiveId)}${query ? `?${query}` : ''}`
   );
+}
+
+export async function fetchArchives(): Promise<ArchiveSummary[]> {
+  await ensureCsrfToken();
+  return fetchApi<ArchiveSummary[]>('/archive');
 }
 
 export async function deleteArchive(

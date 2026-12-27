@@ -9,19 +9,33 @@ import type {
 import {
   cancelArchiveExtraction,
   deleteArchive,
+  fetchArchives,
   fetchArchiveJobStatus,
   fetchArchivePage,
   fetchGuildChannels,
   startArchiveExtraction,
 } from '../services/api';
 
+let archivePageRequestSequence = 0;
+
+export interface ArchiveFilters {
+  search?: string;
+  authorId?: string;
+  afterDate?: string;
+  beforeDate?: string;
+}
+
 interface ArchiveState {
+  archives: ArchiveSummary[];
+  isLoadingArchives: boolean;
+  archivesError: string | null;
   channelsByGuild: Record<string, DiscordChannelsResponse>;
   loadingChannelsGuildId: string | null;
   channelsError: string | null;
   activeJob: ExtractionJobProgress | null;
   archiveSummary: ArchiveSummary | null;
   archivePage: ArchiveMessagesPage | null;
+  activeArchiveFilters: ArchiveFilters;
   isStarting: boolean;
   isCancelling: boolean;
   isLoadingPage: boolean;
@@ -30,18 +44,31 @@ interface ArchiveState {
   startExtraction: (request: StartExtractionRequest) => Promise<void>;
   pollJobStatus: () => Promise<void>;
   cancelExtraction: () => Promise<void>;
-  loadArchivePage: (archiveId: string, offset?: number, limit?: number) => Promise<void>;
+  loadArchives: () => Promise<void>;
+  loadArchivePage: (
+    archiveId: string,
+    offset?: number,
+    limit?: number,
+    channelId?: string,
+    order?: 'asc' | 'desc',
+    options?: { resetDetail?: boolean; filters?: ArchiveFilters }
+  ) => Promise<void>;
+  clearArchiveDetail: () => void;
   removeArchive: (archiveId: string) => Promise<void>;
   reset: () => void;
 }
 
 export const useArchiveStore = create<ArchiveState>((set, get) => ({
+  archives: [],
+  isLoadingArchives: false,
+  archivesError: null,
   channelsByGuild: {},
   loadingChannelsGuildId: null,
   channelsError: null,
   activeJob: null,
   archiveSummary: null,
   archivePage: null,
+  activeArchiveFilters: {},
   isStarting: false,
   isCancelling: false,
   isLoadingPage: false,
@@ -66,6 +93,19 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     }
   },
 
+  loadArchives: async () => {
+    set({ isLoadingArchives: true, archivesError: null });
+    try {
+      const archives = await fetchArchives();
+      set({ archives, isLoadingArchives: false });
+    } catch (err) {
+      set({
+        isLoadingArchives: false,
+        archivesError: err instanceof Error ? err.message : 'Failed to load archives.',
+      });
+    }
+  },
+
   startExtraction: async (request: StartExtractionRequest) => {
     if (get().isStarting) return;
     set({
@@ -73,6 +113,7 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
       extractionError: null,
       archiveSummary: null,
       archivePage: null,
+      activeArchiveFilters: {},
     });
     try {
       const job = await startArchiveExtraction(request);
@@ -116,30 +157,66 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     }
   },
 
-  loadArchivePage: async (archiveId: string, offset = 0, limit = 25) => {
-    set({ isLoadingPage: true });
+  loadArchivePage: async (
+    archiveId: string,
+    offset = 0,
+    limit = 25,
+    channelId,
+    order = 'asc',
+    options
+  ) => {
+    const requestId = ++archivePageRequestSequence;
+    set({
+      isLoadingPage: true,
+      extractionError: null,
+      ...(options?.resetDetail ? { archiveSummary: null, archivePage: null } : {}),
+      ...(options?.filters ? { activeArchiveFilters: options.filters } : {}),
+    });
     try {
-      const { summary, page } = await fetchArchivePage(archiveId, { offset, limit });
+      const { summary, page } = await fetchArchivePage(archiveId, {
+        offset,
+        limit,
+        channelId,
+        order,
+        ...get().activeArchiveFilters,
+      });
+      if (requestId !== archivePageRequestSequence) return;
       set({
         archiveSummary: summary,
         archivePage: page,
         isLoadingPage: false,
       });
     } catch (err) {
+      if (requestId !== archivePageRequestSequence) return;
       set({
+        archiveSummary: null,
+        archivePage: null,
         isLoadingPage: false,
         extractionError: err instanceof Error ? err.message : 'Failed to load archive page.',
       });
     }
   },
 
+  clearArchiveDetail: () => {
+    archivePageRequestSequence += 1;
+    set({
+      archiveSummary: null,
+      archivePage: null,
+      activeArchiveFilters: {},
+      isLoadingPage: false,
+      extractionError: null,
+    });
+  },
+
   removeArchive: async (archiveId: string) => {
     try {
       await deleteArchive(archiveId);
       set({
+        archives: get().archives.filter((archive) => archive.archiveId !== archiveId),
         activeJob: null,
         archiveSummary: null,
         archivePage: null,
+        activeArchiveFilters: {},
       });
     } catch (err) {
       set({
@@ -148,17 +225,23 @@ export const useArchiveStore = create<ArchiveState>((set, get) => ({
     }
   },
 
-  reset: () =>
+  reset: () => {
+    archivePageRequestSequence += 1;
     set({
+      archives: [],
+      isLoadingArchives: false,
+      archivesError: null,
       channelsByGuild: {},
       loadingChannelsGuildId: null,
       channelsError: null,
       activeJob: null,
       archiveSummary: null,
       archivePage: null,
+      activeArchiveFilters: {},
       isStarting: false,
       isCancelling: false,
       isLoadingPage: false,
       extractionError: null,
-    }),
+    });
+  },
 }));

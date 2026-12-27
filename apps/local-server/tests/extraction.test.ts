@@ -12,6 +12,7 @@ import {
 import { ChannelDiscoveryService } from '../src/services/channelDiscovery.service.js';
 import { ArchiveStore } from '../src/services/archiveStore.service.js';
 import { ExtractionEngine } from '../src/services/extraction.service.js';
+import type { NormalizedMessage } from '@discord-archiver/shared-types';
 
 const GUILD_A = '111111111111111111';
 const GUILD_B = '222222222222222222';
@@ -49,6 +50,31 @@ function makeMessage(idNum: number, channelId: string, guildId = GUILD_A): RawDi
     authorIsBot: false,
     content: `Message #${idNum}`,
     timestamp: new Date(1_700_000_000_000 + idNum * 1000).toISOString(),
+    editedTimestamp: null,
+    type: 0,
+    reference: null,
+    attachments: [],
+    embeds: [],
+    reactions: [],
+  };
+}
+
+function makeNormalizedMessage(
+  id: string,
+  channelId: string,
+  authorId: string,
+  timestamp: string,
+  content: string
+): NormalizedMessage {
+  return {
+    id,
+    channelId,
+    guildId: GUILD_A,
+    threadId: null,
+    parentChannelId: null,
+    author: { id: authorId, username: authorId, displayName: null, isBot: false },
+    content,
+    timestamp,
     editedTimestamp: null,
     type: 0,
     reference: null,
@@ -581,6 +607,60 @@ describe('ArchiveStore', () => {
     expect(store.deleteArchive(archiveId)).toBe(true);
     expect(store.hasArchive(archiveId)).toBe(false);
   });
+
+  it('filters channel messages by search, author, date range, and combined AND criteria', () => {
+    const store = new ArchiveStore();
+    const archiveId = store.createArchive(GUILD_A, 'Guild Alpha', TEST_SESSION_ID);
+    const otherChannel = CH_NO_VIEW;
+    const authorA = '555000000000000001';
+    const authorB = '666000000000000001';
+    store.registerChannel(archiveId, CH_TEXT, 'general');
+    store.registerChannel(archiveId, otherChannel, 'random');
+    store.addMessages(archiveId, [
+      makeNormalizedMessage('100000000000000001', CH_TEXT, authorA, '2026-01-01T00:00:00.000Z', 'Hello first'),
+      makeNormalizedMessage('100000000000000002', CH_TEXT, authorB, '2026-01-02T12:00:00.000Z', 'hello second'),
+      makeNormalizedMessage('100000000000000003', CH_TEXT, authorA, '2026-01-03T23:59:59.999Z', 'No match'),
+      makeNormalizedMessage('100000000000000004', otherChannel, authorA, '2026-01-02T12:00:00.000Z', 'hello elsewhere'),
+    ]);
+
+    const search = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      search: '  HELLO  ',
+      order: 'desc',
+    });
+    expect(search.totalCount).toBe(2);
+    expect(search.messages.map((message) => message.content)).toEqual(['hello second', 'Hello first']);
+
+    const emptySearch = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      search: '   ',
+      order: 'desc',
+    });
+    expect(emptySearch.totalCount).toBe(3);
+
+    const combined = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      search: 'hello',
+      authorId: authorA,
+      afterMs: Date.parse('2026-01-01T00:00:00.000Z'),
+      beforeMs: Date.parse('2026-01-02T23:59:59.999Z'),
+      order: 'desc',
+    });
+    expect(combined.totalCount).toBe(1);
+    expect(combined.messages[0]?.content).toBe('Hello first');
+
+    const page = store.getMessagesPage(archiveId, {
+      channelId: CH_TEXT,
+      afterMs: Date.parse('2026-01-01T00:00:00.000Z'),
+      beforeMs: Date.parse('2026-01-03T23:59:59.999Z'),
+      offset: 1,
+      limit: 1,
+      order: 'asc',
+    });
+    expect(page.totalCount).toBe(3);
+    expect(page.messages).toHaveLength(1);
+    expect(page.messages[0]?.id).toBe('100000000000000002');
+  });
 });
 
 describe('Phase 3 API Security — channels & archive endpoints', () => {
@@ -674,5 +754,50 @@ describe('Phase 3 API Security — channels & archive endpoints', () => {
       .set('x-dae-client', 'web')
       .set('x-csrf-token', csrfToken);
     expect(deleteAfterDisconnect.status).toBe(200);
+  });
+
+  it('strictly validates archive pagination query values', async () => {
+    const { app, archiveStore, cookiePair } = await setupAuthenticatedApp();
+    const ownerSessionId = cookiePair.slice('dae_session='.length);
+    const archiveId = archiveStore.createArchive(GUILD_A, 'Guild Alpha', ownerSessionId);
+    archiveStore.registerChannel(archiveId, CH_TEXT, 'general');
+
+    for (const query of ['offset=12abc', 'offset=1.5', 'offset=-1', 'limit=0', 'limit=201']) {
+      const res = await request(app)
+        .get(`/api/archive/${archiveId}?${query}`)
+        .set('Host', '127.0.0.1:3001')
+        .set('Cookie', cookiePair);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_PAGINATION');
+    }
+
+    const valid = await request(app)
+      .get(`/api/archive/${archiveId}?offset=0&limit=1`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(valid.status).toBe(200);
+    expect(valid.body.data.page.offset).toBe(0);
+    expect(valid.body.data.page.limit).toBe(1);
+
+    for (const query of [
+      'after=2026-02-30',
+      'after=2026-01-03&before=2026-01-02',
+      'authorId=not-an-id',
+      'order=sideways',
+    ]) {
+      const res = await request(app)
+        .get(`/api/archive/${archiveId}?channelId=${CH_TEXT}&${query}`)
+        .set('Host', '127.0.0.1:3001')
+        .set('Cookie', cookiePair);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toMatch(/INVALID_(FILTER|DATE_RANGE)/);
+    }
+
+    const searchWithoutChannel = await request(app)
+      .get(`/api/archive/${archiveId}?search=hello`)
+      .set('Host', '127.0.0.1:3001')
+      .set('Cookie', cookiePair);
+    expect(searchWithoutChannel.status).toBe(400);
+    expect(searchWithoutChannel.body.error.code).toBe('INVALID_FILTER');
   });
 });

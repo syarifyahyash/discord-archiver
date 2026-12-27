@@ -200,6 +200,7 @@ export interface ArchiveChannelStats {
   channelId: string;
   channelName: string;
   messageCount: number;
+  categoryName?: string | null;
 }
 
 export interface ArchiveSummary {

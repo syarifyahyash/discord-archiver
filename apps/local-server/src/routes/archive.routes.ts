@@ -17,6 +17,7 @@ export function createArchiveRouter(
   const requireSession = createRequireSession(sessionStore);
   const requireCsrf = createRequireCsrf(sessionStore);
 
+  router.get('/', requireSession, controller.list);
   router.post('/start', requireSession, requireCsrf, controller.start);
   router.post('/cancel', requireSession, requireCsrf, controller.cancel);
   router.get('/status/:jobId', requireSession, controller.getJobStatus);

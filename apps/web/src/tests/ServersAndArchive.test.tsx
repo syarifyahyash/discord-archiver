@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServersPage } from '../pages/ServersPage';
 import { ArchivePage } from '../pages/ArchivePage';
+import { ArchiveExplorerPage } from '../pages/ArchiveExplorerPage';
 import { useDiscordStore } from '../stores/discord.store';
 import { useArchiveStore } from '../stores/archive.store';
 import { clearInMemoryCsrfToken } from '../services/api';
@@ -10,6 +11,66 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
+function archivePageResponse(
+  archiveId: string,
+  channelId: string,
+  guildName: string,
+  content: string
+) {
+  return jsonResponse({
+    success: true,
+    data: {
+      summary: {
+        archiveId,
+        guildId: '111111111111111111',
+        guildName,
+        createdAt: '2026-12-27T04:00:00.000Z',
+        updatedAt: '2026-12-27T04:00:01.000Z',
+        messageCount: 1,
+        channelCount: 1,
+        channels: [{ channelId, channelName: 'general', messageCount: 1 }],
+      },
+      page: {
+        archiveId,
+        guildId: '111111111111111111',
+        guildName,
+        totalCount: 1,
+        offset: 0,
+        limit: 50,
+        hasMore: false,
+        messages: [
+          {
+            id: `${archiveId}-${channelId}`,
+            channelId,
+            guildId: '111111111111111111',
+            threadId: null,
+            parentChannelId: null,
+            author: { id: '555', username: 'alice', displayName: 'Alice', isBot: false },
+            content,
+            timestamp: '2026-12-27T04:00:00.000Z',
+            editedTimestamp: null,
+            type: 0,
+            reference: null,
+            attachments: [],
+            embeds: [],
+            reactions: [],
+          },
+        ],
+      },
+    },
   });
 }
 
@@ -232,5 +293,226 @@ describe('ServersPage & ArchivePage Phase 3 flows', () => {
       expect(screen.getByText('Hello Phase 3!')).toBeInTheDocument();
     });
     expect(screen.getByText('completed')).toBeInTheDocument();
+  });
+
+  it('ignores stale archive responses and clears detail when the latest request fails', async () => {
+    const archiveA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const archiveB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const channelId = '333333333333333333';
+    const archiveRequests = new Map<string, ReturnType<typeof deferred<Response>>>();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-race', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      if (url.endsWith('/api/archive')) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              archiveId: archiveA,
+              guildId: '111111111111111111',
+              guildName: 'Guild A',
+              createdAt: '2026-12-27T04:00:00.000Z',
+              updatedAt: '2026-12-27T04:00:00.000Z',
+              messageCount: 1,
+              channelCount: 1,
+              channels: [{ channelId, channelName: 'general', messageCount: 1 }],
+            },
+            {
+              archiveId: archiveB,
+              guildId: '111111111111111111',
+              guildName: 'Guild B',
+              createdAt: '2026-12-27T04:01:00.000Z',
+              updatedAt: '2026-12-27T04:01:00.000Z',
+              messageCount: 1,
+              channelCount: 1,
+              channels: [{ channelId, channelName: 'general', messageCount: 1 }],
+            },
+          ],
+        });
+      }
+      const match = /\/api\/archive\/([^?]+)/.exec(url);
+      if (match) {
+        const request = deferred<Response>();
+        archiveRequests.set(decodeURIComponent(match[1]!), request);
+        return request.promise;
+      }
+      return jsonResponse({ success: false, error: { code: 'NOT_FOUND', message: '404' } }, 404);
+    });
+
+    render(<ArchiveExplorerPage />);
+    await waitFor(() => expect(useArchiveStore.getState().archives).toHaveLength(2));
+
+    let firstRequest!: Promise<void>;
+    let secondRequest!: Promise<void>;
+    act(() => {
+      firstRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveA, 0, 50, undefined, 'asc', { resetDetail: true });
+      secondRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveB, 0, 50, undefined, 'asc', { resetDetail: true });
+    });
+
+    await waitFor(() => {
+      expect(archiveRequests.has(archiveA)).toBe(true);
+      expect(archiveRequests.has(archiveB)).toBe(true);
+    });
+    await act(async () => {
+      archiveRequests.get(archiveA)!.resolve(
+        archivePageResponse(archiveA, channelId, 'Guild A', 'stale archive')
+      );
+      await firstRequest;
+    });
+    expect(useArchiveStore.getState().isLoadingPage).toBe(true);
+    expect(useArchiveStore.getState().archiveSummary).toBeNull();
+
+    await act(async () => {
+      archiveRequests.get(archiveB)!.resolve(
+        archivePageResponse(archiveB, channelId, 'Guild B', 'current archive')
+      );
+      await secondRequest;
+    });
+    expect(useArchiveStore.getState().archiveSummary?.archiveId).toBe(archiveB);
+    expect(useArchiveStore.getState().archivePage?.messages[0]?.content).toBe('current archive');
+
+    let failedRequest!: Promise<void>;
+    act(() => {
+      failedRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveA, 0, 50, undefined, 'asc', { resetDetail: true });
+    });
+    await waitFor(() => expect(archiveRequests.has(archiveA)).toBe(true));
+    await act(async () => {
+      archiveRequests.get(archiveA)!.reject(new Error('Archive failed'));
+      await failedRequest;
+    });
+    expect(useArchiveStore.getState().archiveSummary).toBeNull();
+    expect(useArchiveStore.getState().archivePage).toBeNull();
+    expect(useArchiveStore.getState().isLoadingPage).toBe(false);
+    expect(useArchiveStore.getState().extractionError).toBe('Archive failed');
+  });
+
+  it('ignores stale channel responses when a newer channel request completes first', async () => {
+    const archiveId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const oldChannel = '333333333333333333';
+    const newChannel = '444444444444444444';
+    const requests = new Map<string, ReturnType<typeof deferred<Response>>>();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-channel', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      const match = /channelId=([^&]+)/.exec(url);
+      if (match) {
+        const request = deferred<Response>();
+        requests.set(decodeURIComponent(match[1]!), request);
+        return request.promise;
+      }
+      return jsonResponse({ success: false, error: { code: 'NOT_FOUND', message: '404' } }, 404);
+    });
+
+    let oldRequest!: Promise<void>;
+    let newRequest!: Promise<void>;
+    act(() => {
+      oldRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveId, 0, 50, oldChannel, 'asc', { resetDetail: true });
+      newRequest = useArchiveStore
+        .getState()
+        .loadArchivePage(archiveId, 0, 50, newChannel, 'asc', { resetDetail: true });
+    });
+
+    await waitFor(() => {
+      expect(requests.has(oldChannel)).toBe(true);
+      expect(requests.has(newChannel)).toBe(true);
+    });
+    await act(async () => {
+      requests.get(oldChannel)!.resolve(
+        archivePageResponse(archiveId, oldChannel, 'Old Channel', 'old channel')
+      );
+      await oldRequest;
+    });
+    expect(useArchiveStore.getState().archiveSummary).toBeNull();
+
+    await act(async () => {
+      requests.get(newChannel)!.resolve(
+        archivePageResponse(archiveId, newChannel, 'New Channel', 'new channel')
+      );
+      await newRequest;
+    });
+    expect(useArchiveStore.getState().archivePage?.messages[0]?.channelId).toBe(newChannel);
+    expect(useArchiveStore.getState().archivePage?.messages[0]?.content).toBe('new channel');
+  });
+
+  it('searches only the active channel and clear filters restores the channel page', async () => {
+    const archiveId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const channelId = '333333333333333333';
+    const requests: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith('/api/session/bootstrap')) {
+        return jsonResponse({
+          success: true,
+          data: { csrfToken: 'csrf-search', expiresAt: '2026-12-27T06:00:00.000Z' },
+        });
+      }
+      if (url.endsWith('/api/archive')) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              archiveId,
+              guildId: '111111111111111111',
+              guildName: 'Guild Search',
+              createdAt: '2026-12-27T04:00:00.000Z',
+              updatedAt: '2026-12-27T04:00:00.000Z',
+              messageCount: 2,
+              channelCount: 1,
+              channels: [{ channelId, channelName: 'general', messageCount: 2 }],
+            },
+          ],
+        });
+      }
+      if (url.includes(`/api/archive/${archiveId}`)) {
+        const parsed = new URL(url, 'http://localhost');
+        const content = parsed.searchParams.has('search') ? 'filtered result' : 'all channel messages';
+        return archivePageResponse(archiveId, channelId, 'Guild Search', content);
+      }
+      return jsonResponse({ success: false, error: { code: 'NOT_FOUND', message: '404' } }, 404);
+    });
+
+    render(<ArchiveExplorerPage />);
+    await waitFor(() => expect(screen.getByText('Guild Search')).toBeInTheDocument());
+    fireEvent.click(screen.getByText('Guild Search'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /#general/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /#general/i }));
+
+    const searchInput = await waitFor(() =>
+      screen.getByRole('textbox', { name: 'Message content search' })
+    );
+    fireEvent.change(searchInput, { target: { value: '  hello  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Apply filters/i }));
+
+    await waitFor(() => expect(screen.getByText('filtered result')).toBeInTheDocument());
+    expect(requests.some((url) => url.includes('channelId=333333333333333333') && url.includes('search=hello'))).toBe(
+      true
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
+    await waitFor(() => expect(screen.getByText('all channel messages')).toBeInTheDocument());
+    expect(requests[requests.length - 1]).toContain(`channelId=${channelId}`);
+    expect(requests[requests.length - 1]).not.toContain('search=');
   });
 });

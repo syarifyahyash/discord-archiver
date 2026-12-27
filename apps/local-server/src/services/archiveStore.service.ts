@@ -20,6 +20,7 @@ interface StoredArchive {
   messages: NormalizedMessage[];
   messageIds: Set<string>;
   channelNames: Map<string, string>;
+  channelCategories: Map<string, string | null>;
   channelCounts: Map<string, number>;
 }
 
@@ -35,6 +36,13 @@ export class ArchiveStore {
 
   public get archiveCount(): number {
     return this.archives.size;
+  }
+
+  public listSummariesForSession(ownerSessionId: string): ArchiveSummary[] {
+    return Array.from(this.archives.values())
+      .filter((archive) => archive.ownerSessionId === ownerSessionId)
+      .map((archive) => this.getSummary(archive.archiveId))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   public createArchive(guildId: string, guildName: string, ownerSessionId: string): string {
@@ -57,15 +65,25 @@ export class ArchiveStore {
       messages: [],
       messageIds: new Set<string>(),
       channelNames: new Map<string, string>(),
+      channelCategories: new Map<string, string | null>(),
       channelCounts: new Map<string, number>(),
     });
     return archiveId;
   }
 
-  public registerChannel(archiveId: string, channelId: string, channelName: string): void {
+  public registerChannel(
+    archiveId: string,
+    channelId: string,
+    channelName: string,
+    categoryName: string | null = null
+  ): void {
     const archive = this.archives.get(archiveId);
     if (!archive) return;
     archive.channelNames.set(channelId, channelName);
+    archive.channelCategories.set(channelId, categoryName);
+    if (!archive.channelCounts.has(channelId)) {
+      archive.channelCounts.set(channelId, 0);
+    }
   }
 
   /**
@@ -138,6 +156,7 @@ export class ArchiveStore {
         channelId,
         channelName: archive.channelNames.get(channelId) ?? channelId,
         messageCount: count,
+        categoryName: archive.channelCategories.get(channelId) ?? null,
       });
     }
 
@@ -155,7 +174,16 @@ export class ArchiveStore {
 
   public getMessagesPage(
     archiveId: string,
-    options?: { channelId?: string; offset?: number; limit?: number }
+    options?: {
+      channelId?: string;
+      offset?: number;
+      limit?: number;
+      order?: 'asc' | 'desc';
+      search?: string;
+      authorId?: string;
+      afterMs?: number;
+      beforeMs?: number;
+    }
   ): ArchiveMessagesPage {
     const archive = this.archives.get(archiveId);
     if (!archive) {
@@ -164,19 +192,40 @@ export class ArchiveStore {
 
     const offset = Math.max(0, options?.offset ?? 0);
     const limit = Math.min(200, Math.max(1, options?.limit ?? 50));
-    const filtered = options?.channelId
-      ? archive.messages.filter((m) => m.channelId === options.channelId)
+    const search = options?.search?.trim().toLowerCase();
+    const hasFilters =
+      Boolean(options?.channelId) ||
+      Boolean(search) ||
+      Boolean(options?.authorId) ||
+      options?.afterMs !== undefined ||
+      options?.beforeMs !== undefined;
+    const filtered = hasFilters
+      ? archive.messages.filter((message) => {
+          if (options?.channelId && message.channelId !== options.channelId) return false;
+          if (search && !message.content.toLowerCase().includes(search)) return false;
+          if (options?.authorId && message.author.id !== options.authorId) return false;
+          const timestampMs = Date.parse(message.timestamp);
+          if (options?.afterMs !== undefined && timestampMs < options.afterMs) return false;
+          if (options?.beforeMs !== undefined && timestampMs > options.beforeMs) return false;
+          return true;
+        })
       : archive.messages;
+    const ordered = [...filtered].sort((a, b) => {
+      const timestampOrder = Date.parse(a.timestamp) - Date.parse(b.timestamp);
+      if (timestampOrder !== 0) return options?.order === 'asc' ? timestampOrder : -timestampOrder;
+      const idOrder = a.id.localeCompare(b.id);
+      return options?.order === 'asc' ? idOrder : -idOrder;
+    });
 
-    const slice = filtered.slice(offset, offset + limit);
+    const slice = ordered.slice(offset, offset + limit);
     return {
       archiveId: archive.archiveId,
       guildId: archive.guildId,
       guildName: archive.guildName,
-      totalCount: filtered.length,
+      totalCount: ordered.length,
       offset,
       limit,
-      hasMore: offset + slice.length < filtered.length,
+      hasMore: offset + slice.length < ordered.length,
       messages: slice,
     };
   }
@@ -187,6 +236,7 @@ export class ArchiveStore {
     archive.messages.length = 0;
     archive.messageIds.clear();
     archive.channelNames.clear();
+    archive.channelCategories.clear();
     archive.channelCounts.clear();
     return this.archives.delete(archiveId);
   }

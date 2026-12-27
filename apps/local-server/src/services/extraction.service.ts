@@ -437,7 +437,12 @@ export class ExtractionEngine {
 
         progress.currentChannelId = channel.id;
         progress.currentChannelName = channel.name;
-        this.archiveStore.registerChannel(progress.archiveId, channel.id, channel.name);
+        this.archiveStore.registerChannel(
+          progress.archiveId,
+          channel.id,
+          channel.name,
+          channel.parentName
+        );
 
         let beforeCursor: string | undefined;
         let channelCollected = 0;
