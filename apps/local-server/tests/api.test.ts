@@ -24,6 +24,11 @@ describe('loadConfig security policy', () => {
   it('rejects non-loopback host binding (e.g. 0.0.0.0)', () => {
     expect(() => loadConfig({ HOST: '0.0.0.0' })).toThrow(/127\.0\.0\.1/);
   });
+
+  it('does not include dev :5173 origins by default in production mode', () => {
+    const config = loadConfig({ NODE_ENV: 'production', PORT: '3001' });
+    expect(config.allowedOrigins).toEqual(['http://127.0.0.1:3001', 'http://localhost:3001']);
+  });
 });
 
 describe('local-server API endpoints', () => {
@@ -76,6 +81,28 @@ describe('local-server API endpoints', () => {
     expect(res.status).toBe(403);
     expect(res.body.success).toBe(false);
     expect(res.body.error.code).toBe('INVALID_HOST');
+  });
+
+  it('rejects malformed Host headers containing paths or userinfo', async () => {
+    const withPath = await request(app).get('/api/health').set('Host', '127.0.0.1:3001/evil');
+    expect(withPath.status).toBe(403);
+    expect(withPath.body.error.code).toBe('INVALID_HOST');
+
+    const withUserinfo = await request(app).get('/api/health').set('Host', '127.0.0.1@evil.com');
+    expect(withUserinfo.status).toBe(403);
+    expect(withUserinfo.body.error.code).toBe('INVALID_HOST');
+  });
+
+  it('rejects spoofed Content-Type on mutating requests before JSON parsing', async () => {
+    const res = await request(app)
+      .post('/api/test-action')
+      .set('Host', '127.0.0.1:3001')
+      .set('x-dae-client', 'web')
+      .set('Content-Type', 'text/plain; application/json')
+      .send('hello');
+
+    expect(res.status).toBe(415);
+    expect(res.body.error.code).toBe('INVALID_CONTENT_TYPE');
   });
 
   it('rejects disallowed Origin header', async () => {

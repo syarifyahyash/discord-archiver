@@ -24,7 +24,7 @@ export function createSystemController(config: ServerConfig) {
         data: {
           name: 'Discord Archive Explorer',
           version: config.appVersion,
-          phase: 'Phase 1 — Monorepo Foundation',
+          phase: 'Phase 2 — Discord Integration',
           mode: 'local-first',
           architecture: 'byob-local-backend',
           environment: config.nodeEnv,

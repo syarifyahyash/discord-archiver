@@ -1,8 +1,8 @@
 import { loadConfig } from './config/env.js';
-import { createApp } from './app.js';
+import { createAppContext } from './app.js';
 
 const config = loadConfig();
-const app = createApp(config);
+const { app, sessionStore, discordService } = createAppContext(config);
 
 const server = app.listen(config.port, config.host, () => {
   console.log(
@@ -10,12 +10,14 @@ const server = app.listen(config.port, config.host, () => {
   );
 });
 
-function shutdown(signal: string): void {
+async function shutdown(signal: string): Promise<void> {
   console.log(`[local-server] Received ${signal}, shutting down gracefully...`);
+  await discordService.shutdown();
+  sessionStore.clearAll();
   server.close(() => {
     process.exit(0);
   });
 }
 
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

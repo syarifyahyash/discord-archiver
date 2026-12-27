@@ -1,12 +1,12 @@
 # Development Roadmap — Discord Archive Explorer
 
-> **Status:** **Phase 1 — Monorepo Foundation** implemented (awaiting user approval before Phase 2).
+> **Status:** **Phase 2 — Discord Integration** implemented (awaiting user approval before Phase 3).
 
 | Phase | Title | Status | Complexity |
 |---|---|---|---|
 | Phase 0 | Architecture Revision | ✅ Complete | Low |
-| Phase 1 | Monorepo Foundation | ✅ Complete (awaiting approval) | Medium |
-| Phase 2 | Discord Integration | ⏳ Pending | Medium–High |
+| Phase 1 | Monorepo Foundation | ✅ Complete | Medium |
+| Phase 2 | Discord Integration | ✅ Complete (awaiting approval) | Medium–High |
 | Phase 3 | Extraction Engine | ⏳ Pending | High |
 | Phase 4 | Archive Explorer | ⏳ Pending | Medium–High |
 | Phase 5 | Export | ⏳ Pending | Medium |

@@ -4,6 +4,7 @@ export interface ServerConfig {
   nodeEnv: 'development' | 'production' | 'test';
   allowedOrigins: string[];
   allowedHosts: string[];
+  cookieSecure: boolean;
   appVersion: string;
   serviceName: string;
   webDistPath?: string;
@@ -28,13 +29,19 @@ function parseNodeEnv(raw: string | undefined): ServerConfig['nodeEnv'] {
   return 'development';
 }
 
-function parseOrigins(raw: string | undefined, port: number): string[] {
+function parseOrigins(
+  raw: string | undefined,
+  port: number,
+  nodeEnv: ServerConfig['nodeEnv']
+): string[] {
   const fromEnv = raw
     ? raw
         .split(',')
         .map((item) => item.trim())
         .filter(Boolean)
-    : DEFAULT_DEV_ORIGINS;
+    : nodeEnv === 'production'
+      ? []
+      : DEFAULT_DEV_ORIGINS;
 
   const sameOriginDefaults = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
   return Array.from(new Set([...fromEnv, ...sameOriginDefaults]));
@@ -52,8 +59,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   const port = parsePort(env.PORT);
   const nodeEnv = parseNodeEnv(env.NODE_ENV);
-  const allowedOrigins = parseOrigins(env.ALLOWED_ORIGINS, port);
+  const allowedOrigins = parseOrigins(env.ALLOWED_ORIGINS, port, nodeEnv);
   const allowedHosts = ['127.0.0.1', 'localhost'];
+
+  const cookieSecure = env.COOKIE_SECURE === 'true';
 
   return {
     host,
@@ -61,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     nodeEnv,
     allowedOrigins,
     allowedHosts,
+    cookieSecure,
     appVersion: '0.1.0',
     serviceName: 'discord-archive-local-server',
   };

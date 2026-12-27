@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AppLayout, type NavRoute } from './layouts/AppLayout';
 import { Dashboard } from './pages/Dashboard';
+import { ServersPage } from './pages/ServersPage';
+import { SettingsPage } from './pages/SettingsPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { useSystemStore } from './stores/system.store';
 
@@ -20,13 +22,7 @@ export function App() {
       backendStatus={status}
     >
       {activeRoute === 'dashboard' && <Dashboard />}
-      {activeRoute === 'servers' && (
-        <PlaceholderPage
-          title="Servers"
-          phase="Phase 2"
-          description="Authorized Discord guild and channel discovery will be implemented in Phase 2 using Discord.js and your own bot token on the local backend."
-        />
-      )}
+      {activeRoute === 'servers' && <ServersPage />}
       {activeRoute === 'explorer' && (
         <PlaceholderPage
           title="Archive Explorer"
@@ -41,13 +37,7 @@ export function App() {
           description="Local JSON, CSV, and standalone HTML archive exports will be implemented in Phase 5."
         />
       )}
-      {activeRoute === 'settings' && (
-        <PlaceholderPage
-          title="Settings"
-          phase="Phase 2"
-          description="BYOB bot connection management (backend-only token handling, never stored in the browser) will be implemented in Phase 2."
-        />
-      )}
+      {activeRoute === 'settings' && <SettingsPage />}
     </AppLayout>
   );
 }

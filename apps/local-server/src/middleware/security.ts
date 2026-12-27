@@ -2,8 +2,10 @@ import type { NextFunction, Request, Response } from 'express';
 import type { ApiResponse } from '@discord-archiver/shared-types';
 import type { ServerConfig } from '../config/env.js';
 
+import { CSRF_HEADER_NAME } from '../services/session.service.js';
+
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const CUSTOM_CSRF_HEADER = 'x-dae-client';
+const CUSTOM_CLIENT_HEADER = 'x-dae-client';
 
 function sendForbidden(res: Response, code: string, message: string): void {
   const payload: ApiResponse<never> = {
@@ -13,16 +15,29 @@ function sendForbidden(res: Response, code: string, message: string): void {
   res.status(403).json(payload);
 }
 
+const HOST_HEADER_PATTERN = /^([a-z0-9.-]+)(?::(\d{1,5}))?$/i;
+
 /**
- * Extracts hostname (without port) from an HTTP Host header value.
+ * Strictly extracts hostname from an HTTP Host header (hostname or hostname:port only).
+ * Rejects userinfo (@), paths (/), whitespace, and out-of-range ports.
  */
 function parseHostname(hostHeader: string): string | null {
-  try {
-    const url = new URL(`http://${hostHeader}`);
-    return url.hostname.toLowerCase();
-  } catch {
-    return null;
+  const trimmed = hostHeader.trim();
+  const match = HOST_HEADER_PATTERN.exec(trimmed);
+  if (!match) return null;
+
+  const hostname = match[1]?.toLowerCase();
+  const portRaw = match[2];
+  if (!hostname) return null;
+
+  if (portRaw !== undefined) {
+    const port = Number.parseInt(portRaw, 10);
+    if (Number.isNaN(port) || port < 1 || port > 65535) {
+      return null;
+    }
   }
+
+  return hostname;
 }
 
 /**
@@ -80,9 +95,13 @@ export function createOriginAndCsrfValidator(config: ServerConfig) {
 
       // Echo explicit allowed origin only when matched (never wildcard).
       res.setHeader('Access-Control-Allow-Origin', originHeader);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', `Content-Type, ${CUSTOM_CSRF_HEADER}`);
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        `Content-Type, ${CUSTOM_CLIENT_HEADER}, ${CSRF_HEADER_NAME}`
+      );
     }
 
     if (req.method.toUpperCase() === 'OPTIONS') {
@@ -91,18 +110,21 @@ export function createOriginAndCsrfValidator(config: ServerConfig) {
     }
 
     if (isMutating) {
-      // Block simple form/cross-origin requests by requiring an explicit custom header.
-      if (!req.headers[CUSTOM_CSRF_HEADER]) {
+      // Static custom header triggers CORS preflight against simple form CSRF.
+      // Actual CSRF protection for state-changing endpoints is enforced by requireCsrf
+      // using the session-bound cryptographically random x-csrf-token header.
+      if (!req.headers[CUSTOM_CLIENT_HEADER]) {
         sendForbidden(
           res,
           'MISSING_CLIENT_HEADER',
-          `Mutating requests must include the ${CUSTOM_CSRF_HEADER} header.`
+          `Mutating requests must include the ${CUSTOM_CLIENT_HEADER} header.`
         );
         return;
       }
 
-      const contentType = req.headers['content-type'] ?? '';
-      if (req.headers['content-length'] !== '0' && !contentType.includes('application/json')) {
+      const rawContentType = req.headers['content-type'] ?? '';
+      const mediaType = rawContentType.split(';')[0]?.trim().toLowerCase() ?? '';
+      if (req.headers['content-length'] !== '0' && mediaType !== 'application/json') {
         const payload: ApiResponse<never> = {
           success: false,
           error: {

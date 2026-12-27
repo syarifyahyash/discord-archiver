@@ -22,10 +22,10 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'servers', label: 'Servers', icon: Server, phaseLabel: 'P2' },
+  { id: 'servers', label: 'Servers', icon: Server },
   { id: 'explorer', label: 'Archive Explorer', icon: MessageSquareText, phaseLabel: 'P4' },
   { id: 'exports', label: 'Exports', icon: Download, phaseLabel: 'P5' },
-  { id: 'settings', label: 'Settings', icon: Settings, phaseLabel: 'P2' },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 interface AppLayoutProps {
