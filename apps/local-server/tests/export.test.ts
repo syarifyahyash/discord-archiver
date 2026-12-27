@@ -93,6 +93,57 @@ describe('archive exports', () => {
     });
   });
 
+  it('emits safe ASCII and RFC 5987 filenames for all export formats', async () => {
+    const cases = [
+      { format: 'json' as const, guildName: 'ASCII Guild', channelName: 'general' },
+      { format: 'csv' as const, guildName: 'Guild Name', channelName: 'channel with spaces' },
+      {
+        format: 'html' as const,
+        guildName: 'Guild 日本 🚀 "quoted"\r\ninjected',
+        channelName: 'chan/nel\\\r\nspecial',
+      },
+    ];
+
+    for (const [index, testCase] of cases.entries()) {
+      const { context, cookiePair } = await authenticatedContext();
+      const ownerSessionId = cookiePair.slice('dae_session='.length);
+      const archiveId = context.archiveStore.createArchive(
+        GUILD_ID,
+        testCase.guildName,
+        ownerSessionId
+      );
+      context.archiveStore.registerChannel(archiveId, CHANNEL_ID, testCase.channelName);
+      context.archiveStore.addMessages(archiveId, [
+        message(`10000000000000000${index + 1}`, CHANNEL_ID, 'filename test'),
+      ]);
+
+      const response = await request(context.app)
+        .get(`/api/archive/${archiveId}/export/${testCase.format}`)
+        .set('Host', '127.0.0.1:3001')
+        .set('Cookie', cookiePair);
+
+      expect(response.status).toBe(200);
+      const disposition = response.headers['content-disposition'];
+      expect(disposition).toMatch(/^attachment; filename="[^"\r\n]*"; filename\*=UTF-8''/);
+      expect(disposition).not.toMatch(/[\r\n]/);
+
+      const sanitizedBase = testCase.guildName
+        .replace(/[\u0000-\u001f\u007f"\\/:*?<>|]+/g, '_')
+        .trim()
+        .replace(/[. ]+$/g, '')
+        .slice(0, 80);
+      const expectedFilename = `${sanitizedBase}.${testCase.format}`;
+      const expectedEncoded = encodeURIComponent(expectedFilename).replace(
+        /[!'()*]/g,
+        (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+      );
+      expect(disposition).toContain(`filename*=UTF-8''${expectedEncoded}`);
+      expect(disposition).toContain(
+        `filename="${expectedFilename.replace(/[^\x20-\x7e]/g, '_')}"`
+      );
+    }
+  });
+
   it('exports CSV with escaping and formula injection protection', async () => {
     const { context, cookiePair } = await authenticatedContext();
     const ownerSessionId = cookiePair.slice('dae_session='.length);

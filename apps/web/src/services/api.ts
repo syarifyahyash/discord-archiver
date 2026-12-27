@@ -188,6 +188,14 @@ export async function deleteArchive(
 }
 
 function filenameFromDisposition(value: string | null, fallback: string): string {
+  const encodedMatch = value?.match(/filename\*=UTF-8''([^;]+)/i);
+  if (encodedMatch?.[1]) {
+    try {
+      return decodeURIComponent(encodedMatch[1]);
+    } catch {
+      // Fall back to the ASCII filename when the extended value is malformed.
+    }
+  }
   const match = value?.match(/filename="([^"]+)"/i);
   return match?.[1] || fallback;
 }

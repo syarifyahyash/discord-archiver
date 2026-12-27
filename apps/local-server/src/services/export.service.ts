@@ -59,13 +59,34 @@ function formatTimestamp(timestamp: string): string {
   return Number.isNaN(date.getTime()) ? timestamp : date.toISOString();
 }
 
-function safeFilename(guildName: string, archiveId: string, format: ArchiveExportFormat): string {
+function safeFilenameBase(guildName: string, archiveId: string): string {
   const safeGuildName = guildName
     .replace(/[\u0000-\u001f\u007f"\\/:*?<>|]+/g, '_')
     .trim()
     .replace(/[. ]+$/g, '')
     .slice(0, 80);
-  return `${safeGuildName || `archive-${archiveId}`}.${format}`;
+  return safeGuildName || `archive-${archiveId}`;
+}
+
+function safeFilename(guildName: string, archiveId: string, format: ArchiveExportFormat): string {
+  return `${safeFilenameBase(guildName, archiveId)}.${format}`;
+}
+
+function asciiFilename(filename: string): string {
+  // Keep the legacy filename parameter ASCII-only. The RFC 5987 parameter
+  // below carries the original Unicode-safe filename.
+  return filename.replace(/[^\x20-\x7e]/g, '_');
+}
+
+function encodeRFC5987(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+
+function contentDispositionFilename(filename: string): string {
+  const fallback = asciiFilename(filename);
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeRFC5987(filename)}`;
 }
 
 function isDisconnected(req: Request, res: Response): boolean {
@@ -147,7 +168,7 @@ export class ArchiveExportService {
           ? 'text/csv; charset=utf-8'
           : 'text/html; charset=utf-8'
     );
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Disposition', contentDispositionFilename(filename));
     res.setHeader('Cache-Control', 'no-store');
 
     if (format === 'json') {
